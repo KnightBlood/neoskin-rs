@@ -188,6 +188,31 @@ pub fn verify_rs256(token: &str) -> Option<Map<String, Value>> {
     serde_json::from_slice(&payload).ok()
 }
 
+/// 用 APP_KEY 签 HS256 JWT（Passport 的 transient token / `laravel_token` cookie）。
+pub fn sign_hs256(claims: &Map<String, Value>) -> laravel::Result<String> {
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha256;
+
+    let key = crate::support::remember::app_key_bytes()?;
+
+    let mut header = Map::new();
+    header.insert("typ".into(), json!("JWT"));
+    header.insert("alg".into(), json!("HS256"));
+
+    let head = URL_SAFE_NO_PAD.encode(Value::Object(header).to_string());
+    let body = URL_SAFE_NO_PAD.encode(Value::Object(claims.clone()).to_string());
+    let input = format!("{head}.{body}");
+
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&key)
+        .map_err(|_| laravel::Error::msg("invalid APP_KEY"))?;
+    mac.update(input.as_bytes());
+
+    Ok(format!(
+        "{input}.{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    ))
+}
+
 /// 随机 token（refresh token 等用，与 Go 的 RandomToken 一致）。
 pub fn random_token(length: usize) -> String {
     use rsa::rand_core::RngCore;
@@ -198,6 +223,95 @@ pub fn random_token(length: usize) -> String {
 
     let encoded = URL_SAFE_NO_PAD.encode(buffer);
     encoded.chars().take(length).collect()
+}
+
+// ---------------------------------------------------------------------------
+// 签发（Passport `TokenRepository` 的等价物）
+// ---------------------------------------------------------------------------
+
+/// Passport 默认 access token 有效期：一年。
+pub const TOKEN_TTL_SECONDS: i64 = 31_536_000;
+/// 授权码有效期：Passport `Passport::$authorizationCodeTTL` 的默认 10 分钟。
+pub const CODE_TTL_SECONDS: i64 = 600;
+
+pub struct Issued {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub token_id: String,
+    pub expires_in: i64,
+}
+
+/// 时间 → Unix 秒（`civil::DateTime` 按 UTC 语义解释）。
+fn unix_seconds(value: laravel::time::civil::DateTime) -> i64 {
+    let date = value.date();
+    let time = value.time();
+
+    storage::days_from_civil(
+        i64::from(date.year()),
+        i64::from(date.month()),
+        i64::from(date.day()),
+    ) * 86_400
+        + i64::from(time.hour()) * 3_600
+        + i64::from(time.minute()) * 60
+        + i64::from(time.second())
+}
+
+/// 签发 access token（可选 refresh token）。
+///
+/// 与 Passport 一致：`aud` 是客户端 id 的数组，`sub` 是用户 id（客户端凭据
+/// 场景下用客户端 id），scope 同时写进 JWT 与 `oauth_access_tokens`。
+pub async fn issue(
+    user_id: Option<i64>,
+    client_id: i64,
+    name: Option<&str>,
+    scopes: &[String],
+    with_refresh: bool,
+) -> laravel::Result<Issued> {
+    let token_id = crate::support::hash::random_hex(20);
+    let now = storage::now_datetime();
+    let ttl = std::time::Duration::from_secs(TOKEN_TTL_SECONDS as u64);
+    let expires_at = now + ttl;
+
+    let scopes_json = serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_string());
+    crate::models::oauth::AccessToken::insert(
+        &token_id,
+        user_id,
+        client_id,
+        name,
+        &scopes_json,
+        expires_at,
+        now,
+    )
+    .await?;
+
+    let mut claims = Map::new();
+    claims.insert("aud".into(), json!([client_id.to_string()]));
+    claims.insert("jti".into(), json!(token_id));
+    claims.insert("iat".into(), json!(unix_seconds(now)));
+    claims.insert("nbf".into(), json!(unix_seconds(now)));
+    claims.insert("exp".into(), json!(unix_seconds(expires_at)));
+    claims.insert(
+        "sub".into(),
+        json!(user_id.unwrap_or(client_id).to_string()),
+    );
+    claims.insert("scopes".into(), json!(scopes));
+
+    let access_token = sign_rs256(&claims)?;
+
+    let refresh_token = if with_refresh {
+        let refresh = crate::support::hash::random_hex(20);
+        crate::models::oauth::RefreshToken::insert(&refresh, &token_id, expires_at).await?;
+        Some(refresh)
+    } else {
+        None
+    };
+
+    Ok(Issued {
+        access_token,
+        refresh_token,
+        token_id,
+        expires_in: TOKEN_TTL_SECONDS,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -374,7 +488,7 @@ mod tests {
         // 空要求 → 放行；无 token（transient）→ 放行；`*` → 放行。
         assert!(has_any_scope(Some(&granted), &[]));
         assert!(has_any_scope(None, &["anything"]));
-        assert!(has_any_scope(Some(&vec!["*".to_string()]), &["anything"]));
+        assert!(has_any_scope(Some(&["*".to_string()]), &["anything"]));
         // 精确匹配，不做前缀推导。
         assert!(has_any_scope(Some(&granted), &["player.read", "other"]));
         assert!(!has_any_scope(Some(&granted), &["player.readwrite"]));

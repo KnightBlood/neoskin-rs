@@ -113,14 +113,14 @@ async fn player_json_reports_skin(app: Application) {
 async fn texture_and_avatar_endpoints(app: Application) {
     seed_player().await;
 
-    app.get(&format!("/textures/{SKIN_HASH}"))
+    app.get(format!("/textures/{SKIN_HASH}"))
         .await
         .assert_ok()
         .assert_header("content-type", "image/png");
 
     app.get("/avatar/1").await.assert_ok();
     app.get("/avatar/player/Steve").await.assert_ok();
-    app.get(&format!("/avatar/hash/{SKIN_HASH}")).await.assert_ok();
+    app.get(format!("/avatar/hash/{SKIN_HASH}")).await.assert_ok();
     app.get("/preview/1").await.assert_ok();
 
     // 非法 hash 不会穿越目录。
@@ -300,7 +300,7 @@ async fn api_closet_roundtrip(app: Application) {
     app.get("/api/closet/ids")
         .with_cookies_from(&login)
         .await
-        .assert_json(&json!([1]));
+        .assert_json(json!([1]));
 
     // 改名后仍在衣柜，最后删除。
     app.put("/api/closet/1")
@@ -847,7 +847,7 @@ async fn user_score_info_and_sign(app: Application) {
         .await;
     response.assert_json_path("code", json!(0));
     let after_first = response.json()["data"]["score"].as_i64().expect("score");
-    assert!(after_first >= 1010 && after_first <= 1100, "score={after_first}");
+    assert!((1010..=1100).contains(&after_first), "score={after_first}");
 
     // 立刻再签：code 1。
     app.post("/user/sign")
@@ -1410,7 +1410,7 @@ async fn admin_send_delivers_inbox_message(app: Application) {
 
     // 详情：返回渲染后的 HTML 并标记已读。
     let detail = app
-        .get(&format!("/api/user/inbox/{id}"))
+        .get(format!("/api/user/inbox/{id}"))
         .with_cookies_from(&login)
         .await;
     detail.assert_ok();
@@ -1450,7 +1450,7 @@ async fn unread_notifications_api_marks_read_once(app: Application) {
 
     // 第一次读取：返回详情并标记已读。
     let read = app
-        .post(&format!("/api/user/notifications/{id}"))
+        .post(format!("/api/user/notifications/{id}"))
         .token(&token)
         .await;
     read.assert_ok();
@@ -1467,7 +1467,7 @@ async fn unread_notifications_api_marks_read_once(app: Application) {
     );
 
     // 已读之后再读：404（PHP 只认未读）。
-    app.post(&format!("/api/user/notifications/{id}"))
+    app.post(format!("/api/user/notifications/{id}"))
         .token(&token)
         .await
         .assert_not_found();
@@ -1497,7 +1497,7 @@ async fn withdrawn_communication_hides_message(app: Application) {
 
     let inbox = app.get("/api/user/inbox").with_cookies_from(&login).await;
     inbox.assert_json_path("total", json!(0));
-    app.get(&format!("/api/user/inbox/{id}"))
+    app.get(format!("/api/user/inbox/{id}"))
         .with_cookies_from(&login)
         .await
         .assert_not_found();
@@ -1542,4 +1542,338 @@ async fn send_respects_uid_audience_and_api_scope(app: Application) {
         .json(json!({ "receiver": "all", "title": "广播", "content": "hi" }))
         .await
         .assert_status(302);
+}
+
+// ---------------------------------------------------------------------------
+// OAuth2（/oauth/*）
+// ---------------------------------------------------------------------------
+
+/// 从同意页 HTML 里取出隐藏字段 `auth_token`。
+fn extract_auth_token(html: &str) -> String {
+    let marker = r#"name="auth_token" value=""#;
+    let start = html.find(marker).expect("auth_token 字段") + marker.len();
+    let rest = &html[start..];
+    let end = rest.find('"').expect("auth_token 结束引号");
+
+    rest[..end].to_string()
+}
+
+/// 直接建一个 OAuth 客户端，返回 (client_id, 明文密钥)。
+async fn seed_client(uid: i64, name: &str, redirect: &str) -> (i64, String) {
+    let secret = "client-secret-1234567890abcdefgh";
+    let hashed = hash_password(secret, Some(4)).expect("hash secret");
+    let now = "2026-12-01 08:00:00";
+    db::query!(
+        "INSERT INTO oauth_clients (user_id, name, secret, redirect, personal_access_client, \
+         password_client, revoked, created_at, updated_at) \
+         VALUES ({uid}, {name}, {hashed}, {redirect}, 0, 0, 0, {now}, {now})"
+    )
+    .insert()
+    .await
+    .expect("insert client");
+
+    let id = db::query!(
+        "SELECT id FROM oauth_clients WHERE name = {name} ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await
+    .expect("query client")
+    .expect("client id");
+
+    (id, secret.to_string())
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn oauth_scopes_and_client_crud(app: Application) {
+    let (uid, _) = seed_player().await;
+
+    // /oauth/scopes 是公开端点，description 保持语言包 key。
+    let scopes = app.get("/oauth/scopes").await;
+    scopes.assert_ok();
+    let items = scopes.json();
+    let list = items.as_array().expect("array");
+    assert!(list.iter().any(|item| item["id"] == json!("User.Read")));
+    assert!(
+        list.iter()
+            .any(|item| item["description"] == json!("auth.oauth.scope.player.readwrite"))
+    );
+
+    // 未登录 401。
+    app.get("/oauth/clients").await.assert_unauthorized();
+
+    let login = login_as_steve(&app).await;
+
+    // 缺字段 → 422。
+    let response = app
+        .post("/oauth/clients")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "app" }))
+        .await;
+    response.assert_status(422);
+    assert!(response.json()["errors"]["redirect"][0].is_string());
+
+    // 创建：明文密钥只返回一次。
+    let created = app
+        .post("/oauth/clients")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "My App", "redirect": "https://example.com/cb" }))
+        .await;
+    created.assert_ok();
+    created.assert_json_path("name", json!("My App"));
+    assert!(
+        created.json()["plain_secret"]
+            .as_str()
+            .is_some_and(|secret| secret.len() == 40)
+    );
+    let id = created.json()["id"].as_i64().expect("client id");
+
+    let list = app.get("/oauth/clients").with_cookies_from(&login).await;
+    list.assert_ok();
+    assert_eq!(list.json().as_array().map(Vec::len), Some(1));
+    assert!(list.json()[0].get("plain_secret").is_none());
+
+    // 改名。
+    let updated = app
+        .put(format!("/oauth/clients/{id}"))
+        .with_cookies_from(&login)
+        .json(json!({ "name": "Renamed" }))
+        .await;
+    updated.assert_ok();
+    updated.assert_json_path("name", json!("Renamed"));
+    updated.assert_json_path("redirect", json!("https://example.com/cb"));
+
+    // 别人的客户端：404。
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+    app.put(format!("/oauth/clients/{id}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "Stolen" }))
+        .await
+        .assert_not_found();
+
+    // 删除 → 204。
+    app.delete(format!("/oauth/clients/{id}"))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(204);
+    let list = app.get("/oauth/clients").with_cookies_from(&login).await;
+    assert_eq!(list.json().as_array().map(Vec::len), Some(0));
+
+    // 用户确实存在（避免 uid 未用告警）。
+    assert_eq!(uid, 1);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn oauth_authorization_code_flow(app: Application) {
+    let (uid, _) = seed_player().await;
+    let (client_id, secret) = seed_client(uid, "Cli", "https://example.com/cb").await;
+    let login = login_as_steve(&app).await;
+
+    // 回调地址不匹配 → 400。
+    app.get(format!(
+        "/oauth/authorize?client_id={client_id}&redirect_uri=https://evil.example/x&response_type=code"
+    ))
+    .with_cookies_from(&login)
+    .await
+    .assert_status(400);
+
+    // 同意页。
+    let page = app
+        .get(format!(
+            "/oauth/authorize?client_id={client_id}&redirect_uri=https://example.com/cb&state=xyz&scope=User.Read"
+        ))
+        .with_cookies_from(&login)
+        .await;
+    page.assert_ok();
+    let html = page.text();
+    assert!(html.contains("Cli"), "{html}");
+    let auth_token = extract_auth_token(&html);
+
+    // 确认授权：302 且带 code 与 state。
+    let approved = app
+        .post("/oauth/authorize")
+        .with_cookies_from(&login)
+        .json(json!({ "auth_token": auth_token }))
+        .await;
+    approved.assert_status(302);
+    let location = approved.header("location").unwrap_or_default().to_string();
+    assert!(location.starts_with("https://example.com/cb?code="), "{location}");
+    assert!(location.ends_with("&state=xyz"), "{location}");
+    let code = location
+        .split("code=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .expect("code")
+        .to_string();
+
+    // 换 token。
+    let token = app
+        .post("/oauth/token")
+        .json(json!({
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": client_id,
+            "client_secret": secret,
+            "redirect_uri": "https://example.com/cb",
+        }))
+        .await;
+    token.assert_ok();
+    token.assert_json_path("token_type", json!("Bearer"));
+    let access = token.json()["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_string();
+    let refresh = token.json()["refresh_token"]
+        .as_str()
+        .expect("refresh token")
+        .to_string();
+
+    // 新 token 真的能用。
+    app.get("/api/user").token(&access).await.assert_ok();
+
+    // 授权码只能用一次。
+    let again = app
+        .post("/oauth/token")
+        .json(json!({
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": client_id,
+            "client_secret": secret,
+        }))
+        .await;
+    again.assert_status(400);
+    again.assert_json_path("error", json!("invalid_grant"));
+
+    // 刷新：旧 access token 立即失效。
+    let refreshed = app
+        .post("/oauth/token")
+        .json(json!({ "grant_type": "refresh_token", "refresh_token": refresh }))
+        .await;
+    refreshed.assert_ok();
+    let new_access = refreshed.json()["access_token"]
+        .as_str()
+        .expect("new access token")
+        .to_string();
+    assert_ne!(new_access, access);
+    app.get("/api/user").token(&access).await.assert_unauthorized();
+    app.get("/api/user").token(&new_access).await.assert_ok();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn oauth_client_credentials_and_bad_secret(app: Application) {
+    let (uid, _) = seed_player().await;
+    let (client_id, secret) = seed_client(uid, "Srv", "https://example.com/cb").await;
+
+    // 错误的密钥 → 401 invalid_client。
+    let denied = app
+        .post("/oauth/token")
+        .json(json!({
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": "wrong",
+        }))
+        .await;
+    denied.assert_status(401);
+    denied.assert_json_path("error", json!("invalid_client"));
+
+    // 正确时签发不带 refresh token 的 token（默认 scope User.Read）。
+    let issued = app
+        .post("/oauth/token")
+        .json(json!({
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": secret,
+        }))
+        .await;
+    issued.assert_ok();
+    issued.assert_json_path("token_type", json!("Bearer"));
+    assert!(issued.json().get("refresh_token").is_none());
+
+    // 未知 grant → 400。
+    app.post("/oauth/token")
+        .json(json!({ "grant_type": "password" }))
+        .await
+        .assert_json_path("error", json!("unsupported_grant_type"));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn oauth_personal_access_tokens_roundtrip(app: Application) {
+    seed_player().await;
+    let now = "2026-12-01 08:00:00";
+
+    // Passport 的 personal access 客户端 + 关联表。
+    db::query!(
+        "INSERT INTO oauth_clients (user_id, name, secret, redirect, personal_access_client, \
+         password_client, revoked, created_at, updated_at) \
+         VALUES (NULL, 'NeoSkin Personal Access Client', '', '', 1, 0, 0, {now}, {now})"
+    )
+    .insert()
+    .await
+    .expect("insert personal client");
+    let personal_client = db::query!(
+        "SELECT id FROM oauth_clients WHERE personal_access_client = 1 ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await
+    .expect("query")
+    .expect("client");
+    db::query!(
+        "INSERT INTO oauth_personal_access_clients (client_id, created_at, updated_at) \
+         VALUES ({personal_client}, {now}, {now})"
+    )
+    .insert()
+    .await
+    .expect("insert personal access client");
+
+    let login = login_as_steve(&app).await;
+
+    // 缺名字 → 422；未知 scope → 422。
+    app.post("/oauth/personal-access-tokens")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await
+        .assert_status(422);
+    app.post("/oauth/personal-access-tokens")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "cli", "scopes": ["Not.A.Scope"] }))
+        .await
+        .assert_status(422);
+
+    let created = app
+        .post("/oauth/personal-access-tokens")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "cli", "scopes": ["User.Read"] }))
+        .await;
+    created.assert_ok();
+    created.assert_json_path("tokenType", json!("Bearer"));
+    let access = created.json()["accessToken"]
+        .as_str()
+        .expect("access token")
+        .to_string();
+    let token_id = created.json()["accessTokenId"]
+        .as_str()
+        .expect("token id")
+        .to_string();
+
+    app.get("/api/user").token(&access).await.assert_ok();
+
+    // 列表里能查到（带 client），撤销后失效。
+    let list = app
+        .get("/oauth/personal-access-tokens")
+        .with_cookies_from(&login)
+        .await;
+    list.assert_ok();
+    assert_eq!(list.json().as_array().map(Vec::len), Some(1));
+    assert_eq!(list.json()[0]["client"]["name"], json!("NeoSkin Personal Access Client"));
+
+    app.delete(format!("/oauth/personal-access-tokens/{token_id}"))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(204);
+    app.get("/api/user").token(&access).await.assert_unauthorized();
+
+    // /oauth/tokens 同样能列出（此处已撤销，列表为空）。
+    let tokens = app.get("/oauth/tokens").with_cookies_from(&login).await;
+    tokens.assert_ok();
+    assert_eq!(tokens.json().as_array().map(Vec::len), Some(0));
 }

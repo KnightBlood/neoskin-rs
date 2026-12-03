@@ -69,7 +69,7 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
             }
         }
     }
-    rows.sort_by(|left, right| right.0.tid.cmp(&left.0.tid));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.0.tid));
 
     let total = rows.len() as i64;
     let last_page = ((total + per_page - 1) / per_page).max(1);
