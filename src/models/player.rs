@@ -32,6 +32,16 @@ impl Player {
         .await
     }
 
+    /// 某个用户下的全部角色（PHP `$user->players`，按 `pid` 升序）。
+    pub async fn list_of(uid: i64) -> laravel::Result<Vec<Self>> {
+        db::query!(
+            "SELECT pid, uid, name, tid_skin, tid_cape, last_modified \
+             FROM players WHERE uid = {uid} ORDER BY pid"
+        )
+        .select_as()
+        .await
+    }
+
     /// 某个用户下的全部角色名（升序），用于 `/api/players`。
     pub async fn names_of(uid: i64) -> laravel::Result<Vec<String>> {
         db::query!("SELECT name FROM players WHERE uid = {uid} ORDER BY pid")
