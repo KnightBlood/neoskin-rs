@@ -13,69 +13,13 @@ use serde_json::{Map, Value, json};
 
 use crate::models::notification::{Communication, Notification};
 use crate::models::user::User;
-use crate::support::{api, hash, i18n, locale, markdown, query, storage, validation};
+use crate::support::{api, communication, hash, i18n, locale, markdown, query, storage, validation};
 
 /// 收件箱默认每页条数（PHP `paginate(20)`；前端契约按 10 请求）。
 const DEFAULT_PER_PAGE: i64 = 10;
 /// 站内信列表里 `title` 缺失时的兜底（PHP 硬编码"站内信"）。
 const FALLBACK_TITLE: &str = "站内信";
 /// `blocks` 编辑器里允许的语气。
-const TONES: [&str; 6] = ["info", "success", "warning", "danger", "primary", "secondary"];
-
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-
-    out
-}
-
-/// PHP `CommunicationRenderer::render()`：`source` 走 Markdown，`blocks` 走块模板。
-fn render_blocks(blocks: &Value) -> String {
-    let Some(blocks) = blocks.as_array() else {
-        return String::new();
-    };
-
-    let mut out = String::new();
-    for (index, block) in blocks.iter().enumerate() {
-        let text = markdown::render(block.get("content").and_then(Value::as_str).unwrap_or(""));
-        let title = escape_html(block.get("title").and_then(Value::as_str).unwrap_or(""));
-        let tone = block
-            .get("tone")
-            .and_then(Value::as_str)
-            .filter(|tone| TONES.contains(tone))
-            .unwrap_or("info");
-
-        match block.get("type").and_then(Value::as_str).unwrap_or("text") {
-            "heading" => out.push_str(&format!("<h3>{title}</h3>")),
-            "alert" => out.push_str(&format!(r#"<div class="alert alert-{tone}">{text}</div>"#)),
-            "collapse" => {
-                let expanded = block
-                    .get("expanded")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let show = if expanded { " show" } else { "" };
-                let aria = if expanded { "true" } else { "false" };
-                out.push_str(&format!(
-                    r##"<div class="card card-outline card-{tone}"><div class="card-header"><button type="button" class="btn btn-link text-left p-0" data-toggle="collapse" data-target="#block-{index}" aria-expanded="{aria}">{title}</button></div><div id="block-{index}" class="card-body collapse{show}">{text}</div></div>"##
-                ));
-            }
-            "divider" => out.push_str("<hr>"),
-            _ => out.push_str(&text),
-        }
-    }
-
-    out
-}
-
 /// 一个站内信的 `data` 载荷。
 #[derive(Default)]
 struct Payload {
@@ -124,17 +68,7 @@ impl Payload {
             return String::new();
         };
 
-        if message.editor == "source" {
-            return markdown::render(message.source.as_deref().unwrap_or(""));
-        }
-
-        let blocks = message
-            .blocks
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .unwrap_or(Value::Null);
-
-        render_blocks(&blocks)
+        communication::render(&message.editor, message.source.as_deref(), message.blocks.as_deref())
     }
 
     /// 标题：通信标题优先（PHP `Communications::title()`）。

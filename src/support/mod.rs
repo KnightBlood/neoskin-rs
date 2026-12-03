@@ -4,6 +4,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod captcha;
+pub mod communication;
 pub mod hash;
 pub mod i18n;
 pub mod locale;

@@ -40,6 +40,13 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web)
                 .health("/__neoskin/health");
         })
+        // 管理端可以改写 `language_lines`，而 PHP 的 `trans()` 每次都会读覆盖项。
+        // Rust 侧的翻译是同步函数，因此把「读库」放在请求入口，重建进程内缓存。
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(crate::http::middleware::translations::Translations);
+            });
+        })
 }
 
 /// 创建应用实例（测试用）。

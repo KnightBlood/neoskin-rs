@@ -2772,3 +2772,92 @@ async fn admin_api_endpoints_enforce_scopes(app: Application) {
         .await
         .assert_json_path("code", json!(0));
 }
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_i18n_translations_crud(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 页面壳不鉴权；列表则要求管理员。
+    app.get("/admin/i18n").await.assert_ok().assert_see("id=\"root\"");
+    app.get("/admin/i18n/list").await.assert_unauthorized();
+    app.get("/admin/i18n/list")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let response = app
+        .get("/admin/i18n/list")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(0));
+    assert_eq!(response.json()["data"], json!([]));
+
+    // 缺少字段 → 422（PHP `required|string`）。
+    app.post("/admin/i18n")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "group": "front-end", "key": "auth.login" }))
+        .await
+        .assert_status(422);
+
+    // 新增：成功后半路 302 回列表页。
+    app.post("/admin/i18n")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "group": "front-end", "key": "auth.login", "text": "登录吧" }))
+        .await
+        .assert_status(302);
+
+    let response = app
+        .get("/admin/i18n/list")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_json_path("total", json!(1));
+    response.assert_json_path("data.0.group", json!("front-end"));
+    response.assert_json_path("data.0.key", json!("auth.login"));
+    // `text` 是 `{locale: 文本}` 的对象（PHP 的 array cast）。
+    response.assert_json_path("data.0.text.zh_CN", json!("登录吧"));
+    let id = response.json()["data"][0]["id"].as_i64().expect("id");
+
+    // 覆盖项立刻生效：前端语言包里的 auth.login 被换掉。
+    app.get("/lang/zh_CN.js").await.assert_see("登录吧");
+
+    // 更新只动当前语言那一项。
+    app.put(format!("/admin/i18n/{id}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "text": "登入" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0))
+        .assert_json_path("message", json!("条目更新成功"));
+
+    app.get("/admin/i18n/list")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("data.0.text.zh_CN", json!("登入"));
+    app.get("/lang/zh_CN.js").await.assert_see("登入");
+
+    // 删除后覆盖项失效，回到 YAML 里的原文。
+    app.delete(format!("/admin/i18n/{id}"))
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_ok()
+        .assert_json_path("message", json!("条目已删除"));
+    app.get("/admin/i18n/list")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(0));
+
+    // 目标不存在 → 404。
+    app.put(format!("/admin/i18n/{id}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "text": "x" }))
+        .await
+        .assert_not_found();
+    app.delete(format!("/admin/i18n/{id}"))
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_not_found();
+}
