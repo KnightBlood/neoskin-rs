@@ -4,7 +4,7 @@
 
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, auth, closet, lang, player, skinlib, spa, texture, user};
+use crate::http::handlers::{assets, auth, closet, lang, player, report, skinlib, spa, texture, user};
 
 pub fn web(route: &mut Router) {
     // 语言包：/lang/zh_CN.js → blessing.i18n = {...}
@@ -77,6 +77,15 @@ pub fn web(route: &mut Router) {
     route.put("/texture/{texture}/privacy", skinlib::privacy);
     route.put("/texture/{texture}/type", skinlib::set_type);
     route.delete("/texture/{texture}", skinlib::delete);
+
+    // 举报
+    route.post("/skinlib/report", report::submit);
+    route.get("/api/user/reports", report::track);
+    route.get("/admin/reports", spa::page);
+    route.get("/admin/reports/list", report::manage_web);
+    route.put("/admin/reports/{report}", report::review_web);
+    route.get("/api/admin/reports", report::manage_api);
+    route.put("/api/admin/reports/{report}", report::review_api);
 
     // 纹理原始文件
     route.get("/textures/{hash}", texture::show);

@@ -9,65 +9,7 @@ use serde_json::{Value, json};
 
 use crate::models::closet::ClosetItem;
 use crate::models::texture::Texture;
-use crate::support::{api, locale, oauth, validation};
-
-/// 读取裸查询串参数（框架没有直接暴露 `$_GET`）。
-fn query_param(request: &Request, key: &str) -> Option<String> {
-    let query = request.uri().query()?;
-
-    for pair in query.split('&') {
-        let (name, value) = match pair.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (pair, None),
-        };
-        if name == key {
-            return Some(value.map(percent_decode).unwrap_or_default());
-        }
-    }
-
-    None
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-
-    while index < bytes.len() {
-        match bytes[index] {
-            b'%' if index + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
-                match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-                    Some(byte) => {
-                        out.push(byte);
-                        index += 3;
-                    }
-                    None => {
-                        out.push(bytes[index]);
-                        index += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                index += 1;
-            }
-            byte => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn positive(value: Option<String>, fallback: i64) -> i64 {
-    value
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(fallback)
-}
+use crate::support::{api, locale, oauth, query, validation};
 
 /// 衣柜条目 → JSON（PHP `Texture` 序列化 + `pivot`）。
 fn item_json(texture: &Texture, uid: i64, item_name: Option<&str>) -> Value {
@@ -97,10 +39,10 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
     };
     let uid = actor.uid();
 
-    let category = query_param(&request, "category").unwrap_or_else(|| "skin".to_string());
-    let search = query_param(&request, "q").unwrap_or_default();
-    let page = positive(query_param(&request, "page"), 1);
-    let per_page = positive(query_param(&request, "perPage"), 6);
+    let category = query::param(&request, "category").unwrap_or_else(|| "skin".to_string());
+    let search = query::param(&request, "q").unwrap_or_default();
+    let page = query::positive(query::param(&request, "page"), 1);
+    let per_page = query::positive(query::param(&request, "perPage"), 6);
 
     let items = ClosetItem::list_of(uid).await?;
     let tids: Vec<i64> = items.iter().map(|item| item.texture_tid).collect();

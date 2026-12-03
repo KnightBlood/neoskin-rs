@@ -10,71 +10,7 @@ use serde_json::json;
 use crate::models::player::Player;
 use crate::models::texture::Texture;
 use crate::models::user::User;
-use crate::support::{options, skin, skin3d, storage};
-
-/// 读取原始查询串中的参数（PHP 用 `isset($_GET[..])` / `$_GET[..]` 的语义）。
-fn query_param(request: &Request, key: &str) -> Option<String> {
-    let query = request.uri().query()?;
-
-    for pair in query.split('&') {
-        let (name, value) = match pair.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (pair, None),
-        };
-        if name == key {
-            return Some(value.map(percent_decode).unwrap_or_default());
-        }
-    }
-
-    None
-}
-
-/// 只在出现该参数时返回 true（`?3d` 与 `?3d=1` 都算）。
-fn has_flag(request: &Request, flag: &str) -> bool {
-    query_param(request, flag).is_some()
-}
-
-fn query_size(request: &Request, key: &str, fallback: u32) -> u32 {
-    query_param(request, key)
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(fallback)
-        .clamp(1, 2048)
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-
-    while index < bytes.len() {
-        match bytes[index] {
-            b'%' if index + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
-                match u8::from_str_radix(hex, 16) {
-                    Ok(byte) => {
-                        out.push(byte);
-                        index += 3;
-                    }
-                    Err(_) => {
-                        out.push(bytes[index]);
-                        index += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                index += 1;
-            }
-            byte => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-
-    String::from_utf8_lossy(&out).into_owned()
-}
+use crate::support::{options, query, skin, skin3d, storage};
 
 /// 把 `civil::DateTime`（UTC 语义）换算成 Unix 秒。
 fn datetime_seconds(value: laravel::time::civil::DateTime) -> i64 {
@@ -190,8 +126,8 @@ pub async fn raw(Params(tid): Params<String>) -> laravel::Result<Response> {
 // ---------------------------------------------------------------------------
 
 fn avatar_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<Response> {
-    let three_d = has_flag(request, "3d");
-    let size = query_size(request, "size", 100);
+    let three_d = query::has(request, "3d");
+    let size = query::size(request, "size", 100);
 
     if let Some(texture) = texture
         && texture.texture_type != "steve"
@@ -298,7 +234,7 @@ fn preview_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<
     };
 
     let image = if texture.texture_type == "cape" {
-        let height = query_size(request, "height", 200);
+        let height = query::size(request, "height", 200);
         skin::cape_preview(&source, height)
     } else {
         skin::skin_preview(&source, 12, texture.is_slim())
@@ -330,17 +266,4 @@ pub async fn preview_by_hash(
     let texture = Texture::find_by_hash(&hash).await?;
 
     preview_for(&request, texture.as_ref())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::percent_decode;
-
-    #[test]
-    fn decodes_percent_escapes() {
-        assert_eq!(percent_decode("Steve"), "Steve");
-        assert_eq!(percent_decode("a%20b"), "a b");
-        assert_eq!(percent_decode("a+b"), "a b");
-        assert_eq!(percent_decode("%zz"), "%zz");
-    }
 }
