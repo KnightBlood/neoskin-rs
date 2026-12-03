@@ -11,6 +11,7 @@ pub mod oauth;
 pub mod options;
 pub mod paths;
 pub mod player_name;
+pub mod query;
 pub mod remember;
 pub mod skin;
 pub mod skin3d;

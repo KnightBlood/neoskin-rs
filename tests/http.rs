@@ -50,6 +50,21 @@ async fn seed_player() -> (i64, i64) {
     (user.uid, 1)
 }
 
+/// 给某条材质换上本测试专用的 hash（内容还是示例皮肤）。
+///
+/// 并行测试共用 `target/test-storage`，同一 hash 会被多个用例写；
+/// 需要断言「文件是否被删」的用例必须用独占的 hash。
+async fn unique_hash(tid: i64, salt: &str) -> String {
+    let hash = neoskin_rs::support::hash::sha256_hex(salt.as_bytes());
+    neoskin_rs::testing::install_sample_skin(&hash);
+    db::query!("UPDATE textures SET hash = {hash} WHERE tid = {tid}")
+        .update()
+        .await
+        .expect("update hash");
+
+    hash
+}
+
 #[laravel::test(app = neoskin_rs::testing::create)]
 async fn health_and_lang_bundle(app: Application) {
     app.get("/__neoskin/health").await.assert_ok();
@@ -672,7 +687,9 @@ async fn texture_rename_type_privacy_and_delete(app: Application) {
     assert_eq!(updated.name, "renamed");
     assert_eq!(updated.texture_type, "alex");
 
-    // 删除
+    // 删除。先换成该测试专用的 hash：并行跑的其它用例会写 SKIN_HASH 那条文件，
+    // 共用一个 hash 时「文件是否被删」无法判断。
+    let unique = unique_hash(tid, "texture-delete").await;
     app.delete("/texture/1")
         .with_cookies_from(&login)
         .await
@@ -683,7 +700,7 @@ async fn texture_rename_type_privacy_and_delete(app: Application) {
             .expect("query")
             .is_none()
     );
-    assert!(!neoskin_rs::support::storage::exists(&texture.hash));
+    assert!(!neoskin_rs::support::storage::exists(&unique));
 }
 
 // ---------------------------------------------------------------------------
@@ -988,4 +1005,341 @@ async fn player_endpoints_respect_bearer_scope(app: Application) {
         .json(json!({ "name": "Bearer_02" }))
         .await;
     response.assert_json_path("code", json!(0));
+}
+
+// ---------------------------------------------------------------------------
+// 举报（/skinlib/report、/api/user/reports、/admin/reports/*）
+// ---------------------------------------------------------------------------
+
+/// 造一个管理员账号（`permission = 2`），返回 uid。
+async fn seed_admin() -> i64 {
+    let password = hash_password("password", Some(4)).expect("hash");
+    let now = "2026-12-01 08:00:00";
+
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ('admin@example.com', 'Admin', 1000, 0, {password}, '127.0.0.1', 0, 2, {now}, {now}, 1, '')"
+    )
+    .insert()
+    .await
+    .expect("insert admin");
+
+    neoskin_rs::models::user::User::find_by_email("admin@example.com")
+        .await
+        .expect("query admin")
+        .expect("admin exists")
+        .uid
+}
+
+/// 用固定密码登录指定邮箱。
+async fn login_as(app: &Application, email: &str) -> laravel::testing::TestResponse {
+    let response = app
+        .post("/auth/login")
+        .json(json!({ "identification": email, "password": "password" }))
+        .await;
+    response.assert_ok();
+    response
+}
+
+async fn score_of(uid: i64) -> i64 {
+    db::query!("SELECT score FROM users WHERE uid = {uid}")
+        .scalar::<i64>()
+        .await
+        .expect("query score")
+        .unwrap_or_default()
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_submit_validates_input(app: Application) {
+    seed_player().await;
+
+    // 未登录：401。
+    app.post("/skinlib/report")
+        .json(json!({ "tid": 1, "reason": "bad" }))
+        .await
+        .assert_unauthorized();
+
+    let login = login_as_steve(&app).await;
+
+    // 两个字段都缺：一次性返回两条错误（与 Laravel 一致）。
+    let response = app
+        .post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await;
+    response.assert_status(422);
+    let payload = response.json();
+    assert!(payload["errors"]["tid"][0].is_string(), "{payload}");
+    assert!(payload["errors"]["reason"][0].is_string(), "{payload}");
+
+    // 材质不存在。
+    let response = app
+        .post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 999, "reason": "bad" }))
+        .await;
+    response.assert_status(422);
+    assert!(response.json()["errors"]["tid"][0].is_string());
+
+    // 正常提交。
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_submit_deducts_score_and_rejects_duplicate(app: Application) {
+    let (uid, _) = seed_player().await;
+    neoskin_rs::support::options::set("reporter_score_modification", "-10")
+        .await
+        .expect("set option");
+
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+    assert_eq!(score_of(uid).await, 990);
+
+    // 重复举报：code 1，不再扣分。
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "again" }))
+        .await
+        .assert_json_path("code", json!(1));
+    assert_eq!(score_of(uid).await, 990);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_track_lists_own_submissions(app: Application) {
+    seed_player().await;
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 未登录：401。
+    app.get("/api/user/reports").await.assert_unauthorized();
+
+    let response = app.get("/api/user/reports").with_cookies_from(&login).await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(1));
+    response.assert_json_path("per_page", json!(10));
+    response.assert_json_path("data.0.tid", json!(1));
+    response.assert_json_path("data.0.texture_name", json!("skin"));
+    response.assert_json_path("data.0.status", json!(0));
+    assert!(
+        response.json()["data"][0]["report_at"]
+            .as_str()
+            .is_some_and(|value| value.len() == 19)
+    );
+
+    // 别人的举报看不到：换一个用户，列表为空。
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+    app.get("/api/user/reports")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_manage_requires_admin(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 未登录 401，普通用户 403。
+    app.get("/admin/reports/list").await.assert_unauthorized();
+    app.get("/admin/reports/list")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let admin_login = login_as(&app, "admin@example.com").await;
+    let response = app
+        .get("/admin/reports/list")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(1));
+    response.assert_json_path("per_page", json!(9));
+    response.assert_json_path("data.0.reason", json!("inappropriate"));
+    response.assert_json_path("data.0.texture.name", json!("skin"));
+    response.assert_json_path("data.0.texture.type", json!("steve"));
+    response.assert_json_path("data.0.texture_uploader.nickname", json!("Steve"));
+    response.assert_json_path("data.0.informer.nickname", json!("Steve"));
+
+    // 关键字过滤（材质名 / 昵称 / 原因均可命中）。
+    app.get("/admin/reports/list?q=inappro")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(1));
+    app.get("/admin/reports/list?q=nothing")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_review_reject_returns_score(app: Application) {
+    let (uid, _) = seed_player().await;
+    seed_admin().await;
+    neoskin_rs::support::options::set("reporter_score_modification", "-10")
+        .await
+        .expect("set option");
+
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+    assert_eq!(score_of(uid).await, 990);
+
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 非法的 action。
+    app.put("/admin/reports/1")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "action": "nuke" }))
+        .await
+        .assert_status(422);
+
+    // 拒绝举报：状态置为 2，并把扣掉的分退回。
+    let response = app
+        .put("/admin/reports/1")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "action": "reject" }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.status", json!(2));
+    // PHP 的 reject 分支只在 `reporter_score_modification` 为正数时退分；
+    // 负数（扣分）场景下退回发生在 delete / ban 的 `returnScore()` 里。
+    assert_eq!(score_of(uid).await, 990);
+
+    // 不存在的举报：404。
+    app.put("/admin/reports/999")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "action": "reject" }))
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_review_delete_removes_texture(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+
+    let unique = unique_hash(1, "report-delete").await;
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    let admin_login = login_as(&app, "admin@example.com").await;
+    let response = app
+        .put("/admin/reports/1")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "action": "delete" }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.status", json!(1));
+
+    // 材质被删除，文件也从存储里清掉。
+    app.get("/skinlib/info/1").await.assert_not_found();
+    assert!(!neoskin_rs::support::storage::exists(&unique));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_review_ban_marks_uploader_banned(app: Application) {
+    let (uid, _) = seed_player().await;
+    seed_admin().await;
+    neoskin_rs::support::options::set("reporter_score_modification", "-10")
+        .await
+        .expect("set option");
+    neoskin_rs::support::options::set("reporter_reward_score", "5")
+        .await
+        .expect("set option");
+
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+    assert_eq!(score_of(uid).await, 990);
+
+    let admin_login = login_as(&app, "admin@example.com").await;
+    app.put("/admin/reports/1")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "action": "ban" }))
+        .await
+        .assert_json_path("data.status", json!(1));
+
+    // 上传者被封禁；举报者拿回扣分并获得奖励（990 + 10 + 5）。
+    let uploader = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query user")
+        .expect("user exists");
+    assert!(uploader.is_banned());
+    assert_eq!(score_of(uid).await, 1005);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn report_api_respects_scope_and_role(app: Application) {
+    let (uid, _) = seed_player().await;
+    let admin_uid = seed_admin().await;
+
+    let login = login_as_steve(&app).await;
+    app.post("/skinlib/report")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1, "reason": "inappropriate" }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 普通用户的 token：有 scope 但不是管理员 → 403。
+    let user_token = mint_token(uid, r#"["ReportsManagement.Read"]"#, false).await;
+    app.get("/api/admin/reports")
+        .token(&user_token)
+        .await
+        .assert_status(403);
+
+    // 管理员 token 但缺 scope → 403。
+    let unscoped = mint_token(admin_uid, r#"["User.Read"]"#, false).await;
+    app.get("/api/admin/reports")
+        .token(&unscoped)
+        .await
+        .assert_status(403);
+
+    // 管理员 + 正确 scope → 200。
+    let read = mint_token(
+        admin_uid,
+        r#"["ReportsManagement.Read","ReportsManagement.ReadWrite"]"#,
+        false,
+    )
+    .await;
+    app.get("/api/admin/reports")
+        .token(&read)
+        .await
+        .assert_json_path("total", json!(1));
+
+    app.put("/api/admin/reports/1")
+        .token(&read)
+        .json(json!({ "action": "reject" }))
+        .await
+        .assert_json_path("data.status", json!(2));
 }

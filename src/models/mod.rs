@@ -8,5 +8,6 @@
 pub mod closet;
 pub mod option;
 pub mod player;
+pub mod report;
 pub mod texture;
 pub mod user;

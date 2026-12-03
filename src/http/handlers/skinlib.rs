@@ -19,60 +19,7 @@ use serde_json::{Map, Value, json};
 
 use crate::models::texture::Texture;
 use crate::models::user::User;
-use crate::support::{api, hash, i18n, locale, options, storage, validation};
-
-/// 读取裸查询串参数（框架未暴露 `$_GET`）。
-fn query_param(request: &Request, key: &str) -> Option<String> {
-    let query = request.uri().query()?;
-    for pair in query.split('&') {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if name == key {
-            return Some(percent_decode(value));
-        }
-    }
-    None
-}
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'%' if index + 2 < bytes.len() => {
-                match std::str::from_utf8(&bytes[index + 1..index + 3])
-                    .ok()
-                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                {
-                    Some(byte) => {
-                        out.push(byte);
-                        index += 3;
-                    }
-                    None => {
-                        out.push(bytes[index]);
-                        index += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                index += 1;
-            }
-            byte => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn positive(value: Option<String>, fallback: i64) -> i64 {
-    value
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(fallback)
-}
+use crate::support::{api, hash, i18n, locale, options, query, storage, validation};
 
 /// 列表行：`textures` join `users` 取昵称。
 #[derive(db::FromRow)]
@@ -101,18 +48,18 @@ struct Filter {
 impl Filter {
     async fn from_request(request: &Request) -> laravel::Result<Self> {
         let viewer_user = crate::support::auth::current_user(request).await?;
-        let kind = query_param(request, "filter").unwrap_or_else(|| "skin".to_string());
+        let kind = query::param(request, "filter").unwrap_or_else(|| "skin".to_string());
         let kind = match kind.as_str() {
             "steve" | "alex" | "cape" => kind,
             _ => "skin".to_string(),
         };
-        let keyword = query_param(request, "keyword").unwrap_or_default();
+        let keyword = query::param(request, "keyword").unwrap_or_default();
 
         Ok(Self {
             pattern: format!("%{keyword}%"),
             keyword,
             kind,
-            uploader: positive(query_param(request, "uploader"), 0),
+            uploader: query::positive(query::param(request, "uploader"), 0),
             viewer: viewer_user.as_ref().map_or(0, |user| user.uid),
             admin: viewer_user.is_some_and(|user| user.is_admin()),
         })
@@ -122,7 +69,7 @@ impl Filter {
 /// `GET /skinlib/list`：皮肤库分页列表。
 pub async fn list(request: Request) -> laravel::Result<Response> {
     let filter = Filter::from_request(&request).await?;
-    let page = positive(query_param(&request, "page"), 1);
+    let page = query::positive(query::param(&request, "page"), 1);
     let per_page = 20;
 
     let total = db::query!(
@@ -143,7 +90,7 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
     let offset = (page - 1) * per_page;
 
     // 排序列不能参数化：按 `sort` 分支成两条字面量 SQL。
-    let rows: Vec<LibraryRow> = match query_param(&request, "sort").as_deref() {
+    let rows: Vec<LibraryRow> = match query::param(&request, "sort").as_deref() {
         Some("likes") => {
             db::query!(
                 "SELECT t.tid, t.name, t.type, t.uploader, t.public, t.likes, u.nickname \
