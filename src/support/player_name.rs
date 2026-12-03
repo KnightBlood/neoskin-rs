@@ -2,6 +2,11 @@
 
 use crate::support::options;
 
+/// PHP `/pattern/flags` 形式的正则是否匹配（供材质名等共用）。
+pub fn php_pattern_matches(pattern: &str, value: &str) -> bool {
+    custom_pattern_matches(pattern, value)
+}
+
 /// 校验角色名；通过时返回 `None`，失败时返回可直接展示的消息。
 pub async fn validate_name(name: &str) -> laravel::Result<Option<String>> {
     if name.is_empty() {
@@ -59,7 +64,7 @@ pub async fn validate_name(name: &str) -> laravel::Result<Option<String>> {
 }
 
 /// 把 PHP 的 `/pattern/flags` 转成 Rust `regex` 并匹配。
-fn custom_pattern_matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn custom_pattern_matches(pattern: &str, name: &str) -> bool {
     let pattern = pattern.trim();
     if pattern.is_empty() {
         return true;

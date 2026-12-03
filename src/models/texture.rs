@@ -15,13 +15,14 @@ pub struct Texture {
     pub uploader: i64,
     /// PHP `tinyInteger`：0 = 私有，1 = 公开，2 = 私密分享；保持整数语义。
     pub public: i64,
+    pub likes: i64,
     pub upload_at: laravel::time::civil::DateTime,
 }
 
 impl Texture {
     pub async fn find_by_id(tid: i64) -> laravel::Result<Option<Self>> {
         db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at \
+            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
              FROM textures WHERE tid = {tid} LIMIT 1"
         )
         .select_one_as()
@@ -31,7 +32,7 @@ impl Texture {
     /// 按 `hash` 查找（同 hash 可能被多个用户引用，取最早一条）。
     pub async fn find_by_hash(hash: &str) -> laravel::Result<Option<Self>> {
         db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at \
+            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
              FROM textures WHERE hash = {hash} ORDER BY tid LIMIT 1"
         )
         .select_one_as()
@@ -58,7 +59,7 @@ impl Texture {
         }
 
         db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at \
+            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
              FROM textures WHERE tid IN ({...tids})"
         )
         .select_as()
@@ -74,9 +75,9 @@ impl Texture {
             "hash": self.hash,
             "size": self.size,
             "uploader": self.uploader,
-            "public": self.public,
+            "public": self.public != 0,
             "upload_at": crate::support::storage::datetime_string(self.upload_at),
-            "likes": 0,
+            "likes": self.likes,
             "model": if self.is_slim() { "slim" } else { "default" },
         })
     }

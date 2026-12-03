@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use laravel::time::Dates;
 use laravel::{Error, Result, abort};
 
 /// 测试装配注入的存储根目录；进程内只设置一次。
@@ -150,6 +151,13 @@ pub fn http_date(seconds: i64) -> String {
 }
 
 /// PHP 统一的日期时间格式 `Y-m-d H:i:s`（四端 JSON 里的时间字段都用它）。
+/// 当前时间（与库里的 `date_time` 同格式、同时区）。
+pub fn now_datetime() -> laravel::time::civil::DateTime {
+    let text = laravel::now().format("%Y-%m-%dT%H:%M:%S");
+    text.parse()
+        .unwrap_or_else(|_| laravel::time::civil::DateTime::new(2026, 1, 1, 0, 0, 0, 0).unwrap())
+}
+
 pub fn datetime_string(value: laravel::time::civil::DateTime) -> String {
     let date = value.date();
     let time = value.time();

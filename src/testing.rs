@@ -58,6 +58,12 @@ pub fn sample_skin() -> Vec<u8> {
     skin::encode_png(&skin).expect("encode skin")
 }
 
+/// 8×8 的合法 PNG：尺寸校验（64×32 的整数倍）会拒绝它。
+pub fn tiny_png() -> Vec<u8> {
+    let image = RgbaImage::from_pixel(8, 8, Rgba([1, 2, 3, 255]));
+    skin::encode_png(&image).expect("encode tiny png")
+}
+
 /// 把示例皮肤写进纹理目录，返回文件大小。
 ///
 /// 测试并行跑，多个线程会写同一个 hash；Windows 上并发写同一个文件会报
