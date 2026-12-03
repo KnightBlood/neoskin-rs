@@ -26,6 +26,13 @@ pub fn configure() -> ApplicationBuilder {
             commands.discover("neoskin_rs");
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
+        // 签名（记住我 cookie、签名 URL）需要原始 APP_KEY；框架只把它读进
+        // 自己的 Env，这里在装配阶段取一次交给 `support::remember`。
+        .with_config(|config, _| {
+            if let Some(key) = config.app.key.clone() {
+                crate::support::remember::set_app_key(key);
+            }
+        })
         .with_routing(|routing, _| {
             routing
                 .web(routes::web)

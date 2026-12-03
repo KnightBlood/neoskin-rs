@@ -1877,3 +1877,208 @@ async fn oauth_personal_access_tokens_roundtrip(app: Application) {
     tokens.assert_ok();
     assert_eq!(tokens.json().as_array().map(Vec::len), Some(0));
 }
+
+// ---------------------------------------------------------------------------
+// 首页 / API 根 / 找回密码 / 绑定邮箱 / 邮箱验证
+// ---------------------------------------------------------------------------
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn home_and_api_root(app: Application) {
+    // 首页交给前端壳。
+    let home = app.get("/").await;
+    home.assert_ok();
+    home.assert_see("id=\"root\"");
+
+    // /api 返回 Blessing Skin 的识别信息。
+    let api = app.get("/api").await;
+    api.assert_ok();
+    api.assert_json_path("spec", json!(0));
+    assert!(api.json()["copyright"].is_string());
+    assert!(api.json()["site_name"].is_string());
+
+    // 密码管理跳转。
+    app.get("/.well-known/change-password")
+        .await
+        .assert_status(302)
+        .assert_header("location", "/user/profile");
+
+    // 登录 / 注册页也是前端壳。
+    app.get("/auth/login").await.assert_ok();
+    app.get("/auth/register").await.assert_ok();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn password_reset_requires_signature(app: Application) {
+    let (uid, _) = seed_player().await;
+
+    // 没有签名 → 403。
+    app.get(format!("/auth/reset/{uid}"))
+        .await
+        .assert_status(403);
+    app.post(format!("/auth/reset/{uid}"))
+        .json(json!({ "password": "newpassword" }))
+        .await
+        .assert_status(403);
+
+    // 过期签名 → 403。
+    let expired = neoskin_rs::support::signed::signed_path(
+        &format!("/auth/reset/{uid}"),
+        &[("uid", uid.to_string())],
+        Some(-60),
+    )
+    .expect("sign");
+    app.get(&expired).await.assert_status(403);
+
+    // 有效签名 → 页面 + 改密。
+    let signed = neoskin_rs::support::signed::signed_path(
+        &format!("/auth/reset/{uid}"),
+        &[("uid", uid.to_string())],
+        Some(3600),
+    )
+    .expect("sign");
+    app.get(&signed).await.assert_ok();
+
+    // 太短：8 位下限。
+    let short = app
+        .post(&signed)
+        .json(json!({ "password": "1234567" }))
+        .await;
+    short.assert_status(422);
+    assert!(short.json()["errors"]["password"][0].is_string());
+
+    app.post(&signed)
+        .json(json!({ "password": "newpassword" }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 新密码可登录，旧密码失效。
+    app.post("/auth/login")
+        .json(json!({ "identification": "steve@example.com", "password": "newpassword" }))
+        .await
+        .assert_json_path("code", json!(0));
+    app.post("/auth/login")
+        .json(json!({ "identification": "steve@example.com", "password": "password" }))
+        .await
+        .assert_json_path("code", json!(1));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn forgot_reports_disabled_when_mail_unconfigured(app: Application) {
+    seed_player().await;
+
+    // 测试环境没有 SMTP：页面直接 503。
+    let page = app.get("/auth/forgot").await;
+    assert_eq!(page.status(), 503);
+
+    // 提交时缺邮箱：422（同时带验证码错误）。
+    let response = app.post("/auth/forgot").json(json!({})).await;
+    response.assert_status(422);
+    assert!(response.json()["errors"]["email"][0].is_string());
+
+    // 已登录用户访问找回页会被送回用户中心。
+    let (uid, _) = (1_i64, 1_i64);
+    let login = login_as_steve(&app).await;
+    assert_eq!(uid, 1);
+    app.get("/auth/forgot")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(302);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn bind_email_and_verify_flow(app: Application) {
+    seed_player().await;
+    let password = hash_password("password", Some(4)).expect("hash");
+    let now = "2026-12-01 08:00:00";
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ('', 'NoMail', 0, 0, {password}, '127.0.0.1', 0, 0, {now}, {now}, 0, '')"
+    )
+    .insert()
+    .await
+    .expect("insert user");
+
+    let uid = db::query!("SELECT uid FROM users WHERE nickname = 'NoMail'")
+        .scalar::<i64>()
+        .await
+        .expect("query")
+        .expect("uid");
+
+    // 空邮箱的账号只能靠角色名登录，先给 TA 一个角色。
+    db::query!(
+        "INSERT INTO players (uid, name, tid_cape, last_modified, tid_skin) \
+         VALUES ({uid}, 'NoMail', 0, {now}, 0)"
+    )
+    .insert()
+    .await
+    .expect("insert player");
+
+    let login = app
+        .post("/auth/login")
+        .json(json!({ "identification": "NoMail", "password": "password" }))
+        .await;
+    login.assert_ok();
+    login.assert_json_path("code", json!(0));
+
+    // 绑定邮箱页可访问，提交后跳回用户中心。
+    app.get("/auth/bind")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+    app.post("/auth/bind")
+        .with_cookies_from(&login)
+        .json(json!({ "email": "steve@example.com" }))
+        .await
+        .assert_status(422); // 已被占用
+    app.post("/auth/bind")
+        .with_cookies_from(&login)
+        .json(json!({ "email": "bound@example.com" }))
+        .await
+        .assert_status(302);
+
+    let bound = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(bound.email, "bound@example.com");
+
+    // 邮箱验证：开关关闭时直接拒绝。
+    app.get("/auth/verify/1").await.assert_json_path("code", json!(1));
+
+    neoskin_rs::support::options::set("require_verification", "true")
+        .await
+        .expect("set option");
+
+    // 没有签名 → 403。
+    app.get(format!("/auth/verify/{uid}"))
+        .await
+        .assert_status(403);
+
+    let signed = neoskin_rs::support::signed::signed_path(&format!("/auth/verify/{uid}"), &[], None)
+        .expect("sign");
+    app.get(&signed).await.assert_ok();
+
+    // 邮箱不匹配 → 422。
+    app.post(&signed)
+        .json(json!({ "email": "other@example.com" }))
+        .await
+        .assert_status(422);
+
+    app.post(&signed)
+        .json(json!({ "email": "bound@example.com" }))
+        .await
+        .assert_status(302);
+
+    let verified = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query")
+        .expect("user");
+    assert!(verified.verified);
+
+    // 已验证用户再请求发信：code 1。
+    app.post("/user/email-verification")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("code", json!(1));
+}
