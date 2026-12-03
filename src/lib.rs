@@ -28,10 +28,12 @@ pub fn configure() -> ApplicationBuilder {
         .with_migrations(laravel::db::migrations!("database/migrations"))
         // 签名（记住我 cookie、签名 URL）需要原始 APP_KEY；框架只把它读进
         // 自己的 Env，这里在装配阶段取一次交给 `support::remember`。
+        // 同时把 `APP_ENV` / `APP_DEBUG` / 数据库连接留给 `/admin/status`。
         .with_config(|config, _| {
             if let Some(key) = config.app.key.clone() {
                 crate::support::remember::set_app_key(key);
             }
+            crate::support::app::set_from_config(config);
         })
         .with_routing(|routing, _| {
             routing

@@ -186,7 +186,7 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// 由「1970-01-01 起的天数」反推公历年月日（Howard Hinnant 的 civil_from_days）。
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -201,9 +201,33 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
+/// 公历星期名（Carbon `isoFormat('l')` 的英文输出，用于 `/admin/chart` 的 x 轴）。
+const WEEKDAY_NAMES: [&str; 7] = [
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+];
+
+/// 「1970-01-01 起的天数」→ 星期名。
+pub fn weekday_name(days: i64) -> &'static str {
+    WEEKDAY_NAMES[days.rem_euclid(7) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{datetime_string, http_date, is_valid_hash};
+
+    #[test]
+    fn names_weekdays() {
+        assert_eq!(super::weekday_name(0), "Thursday");
+        assert_eq!(super::weekday_name(1), "Friday");
+        // 2026-12-01 是星期二。
+        assert_eq!(super::weekday_name(super::days_from_civil(2026, 12, 1)), "Tuesday");
+    }
 
     #[test]
     fn formats_php_datetime() {

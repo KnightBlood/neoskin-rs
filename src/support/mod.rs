@@ -1,6 +1,7 @@
 //! 框架无关的支撑模块（翻译、选项、存储、渲染），从旧实现逐模块移植。
 
 pub mod api;
+pub mod app;
 pub mod auth;
 pub mod captcha;
 pub mod hash;

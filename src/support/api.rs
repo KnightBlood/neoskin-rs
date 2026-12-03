@@ -23,11 +23,53 @@ pub fn unauthenticated() -> Response {
 
 /// 取当前登录用户；未登录返回 401。
 ///
-/// 目前只走 Session / 记住我；Bearer token 与 scope 校验随 OAuth2 一起补。
+/// 目前只走 Session / 记住我；Bearer token 与 scope 校验见 [`api_admin`]。
 pub async fn require_user(request: &Request) -> laravel::Result<Result<User, Response>> {
     Ok(match auth::current_user(request).await? {
         Some(user) => Ok(user),
         None => Err(unauthenticated()),
+    })
+}
+
+/// 非管理员（PHP `role:admin` 的 403）。
+pub fn forbidden() -> Response {
+    Json(json!({ "message": "Forbidden" }))
+        .into_response()
+        .with_status(403)
+}
+
+/// 管理端页面与共享前端端点：登录 + `permission == admin`（PHP `authorize` + `role:admin`）。
+pub async fn require_admin(request: &Request) -> laravel::Result<Result<User, Response>> {
+    let Some(user) = auth::current_user(request).await? else {
+        return Ok(Err(unauthenticated()));
+    };
+
+    Ok(if user.is_admin() {
+        Ok(user)
+    } else {
+        Err(forbidden())
+    })
+}
+
+/// `/api/admin/*` 的前置：scope 校验之后再确认管理员身份
+/// （PHP 的 `auth:oauth` + `role:admin` + `scope:*` 三层中间件）。
+pub async fn api_admin(
+    request: &Request,
+    scopes: &[&str],
+) -> laravel::Result<Result<User, Response>> {
+    let actor = match crate::support::oauth::authorize(request, scopes).await? {
+        Ok(actor) => actor,
+        Err(response) => return Ok(Err(response)),
+    };
+
+    let Some(user) = actor.user().await? else {
+        return Ok(Err(unauthenticated()));
+    };
+
+    Ok(if user.is_admin() {
+        Ok(user)
+    } else {
+        Err(forbidden())
     })
 }
 

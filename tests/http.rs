@@ -2082,3 +2082,268 @@ async fn bind_email_and_verify_flow(app: Application) {
         .await
         .assert_json_path("code", json!(1));
 }
+
+// ---------------------------------------------------------------------------
+// 管理端：仪表盘、图表、状态与选项组
+// ---------------------------------------------------------------------------
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_dashboard_requires_admin(app: Application) {
+    seed_player().await;
+    let uid = seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 未登录 401、普通用户 403。
+    app.get("/api/admin/dashboard").await.assert_unauthorized();
+    app.get("/api/admin/dashboard")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let response = app
+        .get("/api/admin/dashboard")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("users", json!(2));
+    response.assert_json_path("players", json!(1));
+    response.assert_json_path("textures", json!(1));
+    // 示例皮肤不足 1KB，`size` 列按 KB 向上取整存 1。
+    response.assert_json_path("storage", json!(1));
+    response.assert_json_path("storageHuman", json!("1KB"));
+
+    // 管理端页面壳不鉴权（能否进管理端由 SPA 依 bootstrap 判断）。
+    app.get("/admin").await.assert_ok().assert_see("id=\"root\"");
+    assert!(uid > 0);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_chart_covers_last_31_days(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 今天注册的用户一定会落进窗口的最后一格。
+    let now = neoskin_rs::support::storage::now_datetime();
+    let now_text = neoskin_rs::support::storage::datetime_string(now);
+    let password = hash_password("password", Some(4)).expect("hash");
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ('fresh@example.com', 'Fresh', 1000, 0, {password}, '127.0.0.1', 0, 0, \
+         {now_text}, {now_text}, 1, '')"
+    )
+    .insert()
+    .await
+    .expect("insert fresh user");
+
+    let response = app
+        .get("/admin/chart")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("labels.0", json!("用户注册"));
+    response.assert_json_path("labels.1", json!("材质上传"));
+
+    let payload = response.json();
+    let x_axis = payload["xAxis"].as_array().expect("xAxis");
+    assert_eq!(x_axis.len(), 31, "{payload}");
+    let series = payload["data"].as_array().expect("data");
+    assert_eq!(series.len(), 2, "{payload}");
+    assert_eq!(series[0].as_array().map(Vec::len), Some(31));
+    assert_eq!(series[1].as_array().map(Vec::len), Some(31));
+
+    // 最后一格是今天：刚插入的用户至少贡献 1。
+    let today = series[0].as_array().expect("series")[30]
+        .as_i64()
+        .unwrap_or_default();
+    assert!(today >= 1, "{payload}");
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_status_reports_runtime(app: Application) {
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    app.get("/admin/status").await.assert_unauthorized();
+
+    let response = app
+        .get("/admin/status")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+
+    let payload = response.json();
+    for key in ["version", "env", "debug", "commit", "laravel"] {
+        assert!(
+            payload["bs"][key].is_string(),
+            "bs.{key} 缺失：{payload}"
+        );
+    }
+    assert_eq!(payload["bs"]["env"], json!("testing"));
+    assert_eq!(payload["plugins"], json!([]));
+    assert!(payload["db"]["type"].is_string(), "{payload}");
+    assert!(payload["server"]["os"].is_string(), "{payload}");
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_option_groups_roundtrip(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    app.get("/api/admin/options/score").await.assert_unauthorized();
+    app.get("/api/admin/options/score")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    // 默认值来自 `config/options.php`，`sign_score` 拆成 from/to。
+    let response = app
+        .get("/api/admin/options/score")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("score_per_storage", json!("true"));
+    response.assert_json_path("sign_score_from", json!("10"));
+    response.assert_json_path("sign_score_to", json!("100"));
+
+    // 保存：布尔落 true/false，签到分数拼回 `from,to`。
+    app.put("/api/admin/options/score")
+        .with_cookies_from(&admin_login)
+        .json(json!({
+            "score_per_storage": 5,
+            "return_score": false,
+            "sign_score_from": 1,
+            "sign_score_to": 9,
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    let saved = app
+        .get("/api/admin/options/score")
+        .with_cookies_from(&admin_login)
+        .await;
+    saved.assert_json_path("score_per_storage", json!("5"));
+    saved.assert_json_path("return_score", json!("false"));
+    saved.assert_json_path("sign_score_from", json!("1"));
+    saved.assert_json_path("sign_score_to", json!("9"));
+
+    // 未列入的组直接 404。
+    app.get("/api/admin/options/nope")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_options_localize_site_name_and_trim_urls(app: Application) {
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    app.put("/api/admin/options/options")
+        .with_cookies_from(&admin_login)
+        .json(json!({
+            "site_name": "我的皮肤站",
+            "site_url": "https://example.com/index.php/",
+            "allow_downloading_texture": true,
+            "regs_per_ip": 5,
+        }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 站点名按语言分列写入 `site_name_<locale>`。
+    let stored = neoskin_rs::support::options::get("site_name_zh_CN")
+        .await
+        .expect("query option");
+    assert_eq!(stored.as_deref(), Some("我的皮肤站"));
+
+    let response = app
+        .get("/api/admin/options/options")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("site_name", json!("我的皮肤站"));
+    response.assert_json_path("site_url", json!("https://example.com"));
+    response.assert_json_path("regs_per_ip", json!("5"));
+    response.assert_json_path("allow_downloading_texture", json!("true"));
+    // 未提交的选项保持原值（默认 `official`）。
+    response.assert_json_path("player_name_rule", json!("official"));
+
+    // `update_source` 为空时回落到内置默认源。
+    response.assert_json_path(
+        "update_source",
+        json!("https://skin.blessing.dreamcraft.eu.org/update.json"),
+    );
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_option_pages_save_form_posts(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 页面：GET 出 SPA 壳。
+    app.get("/admin/options")
+        .await
+        .assert_ok()
+        .assert_see("id=\"root\"");
+    app.get("/admin/score").await.assert_ok();
+    app.get("/admin/resource").await.assert_ok();
+    app.get("/admin/customize").await.assert_ok();
+
+    // 写：普通用户 403。
+    app.post("/admin/options")
+        .with_cookies_from(&login)
+        .form(json!({ "site_name": "nope" }))
+        .await
+        .assert_status(403);
+
+    // 表单单选未勾选的复选框不会出现在表单里 → 落 `false`。
+    app.post("/admin/options")
+        .with_cookies_from(&admin_login)
+        .form(json!({
+            "site_name": "表单站名",
+            "register_with_player_name": "on",
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    let saved = app
+        .get("/api/admin/options/options")
+        .with_cookies_from(&admin_login)
+        .await;
+    saved.assert_json_path("site_name", json!("表单站名"));
+    saved.assert_json_path("register_with_player_name", json!("true"));
+    saved.assert_json_path("require_verification", json!("false"));
+
+    // `action=color` 只改配色，字段名是 `navbar` / `sidebar`。
+    app.post("/admin/customize")
+        .with_cookies_from(&admin_login)
+        .form(json!({ "action": "color", "navbar": "purple", "sidebar": "navy" }))
+        .await
+        .assert_ok();
+
+    let customize = app
+        .get("/api/admin/options/customize")
+        .with_cookies_from(&admin_login)
+        .await;
+    customize.assert_json_path("navbar_color", json!("purple"));
+    customize.assert_json_path("sidebar_color", json!("navy"));
+
+    // CDN 地址去尾斜杠。
+    app.put("/api/admin/options/resource")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "cdn_address": "https://cdn.example.com/" }))
+        .await
+        .assert_ok();
+    app.get("/api/admin/options/resource")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("cdn_address", json!("https://cdn.example.com"));
+}
