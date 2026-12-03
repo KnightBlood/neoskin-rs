@@ -67,7 +67,10 @@ pub async fn send(to: &str, subject: &str, html: &str) -> Result<(), String> {
     }
 
     let mailer = builder.build();
-    mailer.send(message).await.map_err(|error| error.to_string())?;
+    mailer
+        .send(message)
+        .await
+        .map_err(|error| error.to_string())?;
 
     Ok(())
 }

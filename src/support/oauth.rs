@@ -17,8 +17,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::prelude::*;
 use rsa::pkcs1v15::{Signature, SigningKey, VerifyingKey};
 use rsa::sha2::Sha256;
@@ -34,20 +34,47 @@ pub fn scope_map() -> &'static [(&'static str, &'static str)] {
     &[
         ("User.Read", "auth.oauth.scope.user.read"),
         ("Notification.Read", "auth.oauth.scope.notification.read"),
-        ("Notification.ReadWrite", "auth.oauth.scope.notification.readwrite"),
+        (
+            "Notification.ReadWrite",
+            "auth.oauth.scope.notification.readwrite",
+        ),
         ("Player.Read", "auth.oauth.scope.player.read"),
         ("Player.ReadWrite", "auth.oauth.scope.player.readwrite"),
         ("Closet.Read", "auth.oauth.scope.closet.read"),
         // PHP 源头的拼写笔误：`ReadWrtie`。为了兼容既有客户端，保持原样。
         ("Closet.ReadWrtie", "auth.oauth.scope.closet.readwrite"),
-        ("UsersManagement.Read", "auth.oauth.scope.users-management.read"),
-        ("UsersManagement.ReadWrite", "auth.oauth.scope.users-management.readwrite"),
-        ("PlayersManagement.Read", "auth.oauth.scope.players-management.read"),
-        ("PlayersManagement.ReadWrite", "auth.oauth.scope.players-management.readwrite"),
-        ("ClosetManagement.Read", "auth.oauth.scope.closet-management.read"),
-        ("ClosetManagement.ReadWrite", "auth.oauth.scope.closet-management.readwrite"),
-        ("ReportsManagement.Read", "auth.oauth.scope.reports-management.read"),
-        ("ReportsManagement.ReadWrite", "auth.oauth.scope.reports-management.readwrite"),
+        (
+            "UsersManagement.Read",
+            "auth.oauth.scope.users-management.read",
+        ),
+        (
+            "UsersManagement.ReadWrite",
+            "auth.oauth.scope.users-management.readwrite",
+        ),
+        (
+            "PlayersManagement.Read",
+            "auth.oauth.scope.players-management.read",
+        ),
+        (
+            "PlayersManagement.ReadWrite",
+            "auth.oauth.scope.players-management.readwrite",
+        ),
+        (
+            "ClosetManagement.Read",
+            "auth.oauth.scope.closet-management.read",
+        ),
+        (
+            "ClosetManagement.ReadWrite",
+            "auth.oauth.scope.closet-management.readwrite",
+        ),
+        (
+            "ReportsManagement.Read",
+            "auth.oauth.scope.reports-management.read",
+        ),
+        (
+            "ReportsManagement.ReadWrite",
+            "auth.oauth.scope.reports-management.readwrite",
+        ),
     ]
 }
 
@@ -111,11 +138,9 @@ fn load_or_generate() -> laravel::Result<Keys> {
         let public = match std::fs::read_to_string(&public_path) {
             // 兼容两种 PEM 标签（与 Go 一致）：PKCS#1 的
             // `RSA PUBLIC KEY` 与 SPKI 的 `PUBLIC KEY`。
-            Ok(data) => {
-                rsa::pkcs1::DecodeRsaPublicKey::from_pkcs1_pem(&data)
-                    .or_else(|_| rsa::pkcs8::DecodePublicKey::from_public_key_pem(&data))
-                    .map_err(|e| laravel::Error::msg(format!("invalid oauth public key: {e}")))?
-            }
+            Ok(data) => rsa::pkcs1::DecodeRsaPublicKey::from_pkcs1_pem(&data)
+                .or_else(|_| rsa::pkcs8::DecodePublicKey::from_public_key_pem(&data))
+                .map_err(|e| laravel::Error::msg(format!("invalid oauth public key: {e}")))?,
             Err(_) => RsaPublicKey::from(&private),
         };
 
@@ -353,7 +378,9 @@ pub async fn bearer_token(request: &Request) -> laravel::Result<Option<AccessTok
     if row.revoked != 0 {
         return Ok(None);
     }
-    if let Some(expires_at) = row.expires_at && expires_at <= now_civil() {
+    if let Some(expires_at) = row.expires_at
+        && expires_at <= now_civil()
+    {
         return Ok(None);
     }
 
@@ -452,11 +479,11 @@ pub async fn authorize(
 
     if let Some(token) = bearer_token(request).await? {
         if !has_any_scope(Some(&token.scopes), required) {
-            return Ok(Err(
-                Json(json!({ "message": "Invalid scope(s) provided." }))
-                    .into_response()
-                    .with_status(403),
-            ));
+            return Ok(Err(Json(
+                json!({ "message": "Invalid scope(s) provided." }),
+            )
+            .into_response()
+            .with_status(403)));
         }
 
         return Ok(Ok(Actor::Token {
@@ -478,7 +505,10 @@ mod tests {
     fn scope_map_matches_php() {
         let map: HashMap<&str, &str> = scope_map().iter().copied().collect();
         // PHP 源头的笔误必须保留，否则存量客户端的 scope 会失配。
-        assert_eq!(map.get("Closet.ReadWrtie"), Some(&"auth.oauth.scope.closet.readwrite"));
+        assert_eq!(
+            map.get("Closet.ReadWrtie"),
+            Some(&"auth.oauth.scope.closet.readwrite")
+        );
         assert!(!map.contains_key("Closet.ReadWrite"));
     }
 
@@ -515,6 +545,10 @@ mod tests {
     fn random_token_is_url_safe() {
         let token = random_token(40);
         assert_eq!(token.len(), 40);
-        assert!(token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(
+            token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        );
     }
 }

@@ -245,7 +245,9 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
     let is_zip = file
         .client_content_type()
         .is_some_and(|value| value.contains("zip"))
-        || file.extension().is_some_and(|value| value.eq_ignore_ascii_case("zip"));
+        || file
+            .extension()
+            .is_some_and(|value| value.eq_ignore_ascii_case("zip"));
     if !is_zip {
         return Ok(validation::one(
             "file",

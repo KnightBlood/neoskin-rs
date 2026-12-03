@@ -102,7 +102,13 @@ pub async fn create(request: Request) -> laravel::Result<Response> {
     }
 
     let now = storage::now_datetime();
-    LanguageLine::create(&group, &key, &merge_translation("", &locale_code, &text), now).await?;
+    LanguageLine::create(
+        &group,
+        &key,
+        &merge_translation("", &locale_code, &text),
+        now,
+    )
+    .await?;
 
     request.session()?.put("success", true);
 

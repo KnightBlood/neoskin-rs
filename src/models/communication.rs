@@ -83,12 +83,12 @@ impl Communication {
 
     /// 站内信列表的总条数（`kind in ('message','both')`）。
     pub async fn count_messages() -> laravel::Result<i64> {
-        Ok(db::query!(
-            "SELECT COUNT(*) FROM communications WHERE kind IN ('message', 'both')"
+        Ok(
+            db::query!("SELECT COUNT(*) FROM communications WHERE kind IN ('message', 'both')")
+                .scalar::<i64>()
+                .await?
+                .unwrap_or(0),
         )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0))
     }
 
     /// 站内信列表的一页（新的在前）。
@@ -115,7 +115,9 @@ impl Communication {
 
         Ok(rows
             .into_iter()
-            .filter(|row| audience_value(row.audience.as_deref(), "communication_id") == Some(origin))
+            .filter(|row| {
+                audience_value(row.audience.as_deref(), "communication_id") == Some(origin)
+            })
             .collect())
     }
 
@@ -203,12 +205,10 @@ impl Communication {
     pub async fn synchronize(id: i64, delivery_token: &str, payload: &str) -> laravel::Result<()> {
         let now = crate::support::storage::now_datetime();
         let pattern = "%communication_id%";
-        let rows = db::query!(
-            "SELECT id, data FROM notifications WHERE data LIKE {pattern}"
-        )
-        .select_as::<(String, String)>()
-        .await
-        .unwrap_or_default();
+        let rows = db::query!("SELECT id, data FROM notifications WHERE data LIKE {pattern}")
+            .select_as::<(String, String)>()
+            .await
+            .unwrap_or_default();
 
         for (notification_id, data) in rows {
             let Ok(value) = serde_json::from_str::<Value>(&data) else {

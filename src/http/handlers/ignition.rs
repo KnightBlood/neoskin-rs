@@ -87,11 +87,19 @@ pub async fn update_config(request: Request) -> laravel::Result<Response> {
     } else if !matches!(theme.as_str(), "light" | "dark" | "auto") {
         errors.insert(
             "theme".into(),
-            json!([validation::message("en", "in", "theme", &[("values", "light, dark, auto")])]),
+            json!([validation::message(
+                "en",
+                "in",
+                "theme",
+                &[("values", "light, dark, auto")]
+            )]),
         );
     }
     if editor.is_empty() {
-        errors.insert("editor".into(), json!([validation::required("en", "editor")]));
+        errors.insert(
+            "editor".into(),
+            json!([validation::required("en", "editor")]),
+        );
     }
     if hide.is_empty() {
         errors.insert(

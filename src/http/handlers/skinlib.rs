@@ -144,7 +144,10 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
 /// 取纹理并校验可见性（PHP 的 `show`/`info` 中间件）。
 ///
 /// 私有纹理：按 `status_code_for_private` 返回 404 或 403。
-async fn visible_texture(request: &Request, tid: i64) -> laravel::Result<Result<Texture, Response>> {
+async fn visible_texture(
+    request: &Request,
+    tid: i64,
+) -> laravel::Result<Result<Texture, Response>> {
     let Some(texture) = Texture::find_by_id(tid).await? else {
         return Ok(Err(not_found(request).await?));
     };
@@ -163,11 +166,11 @@ async fn visible_texture(request: &Request, tid: i64) -> laravel::Result<Result<
             } else {
                 "skinlib.show.private"
             };
-            return Ok(Err(
-                Json(json!({ "message": i18n::translate(&locale_code, key, None) }))
-                    .into_response()
-                    .with_status(if code == 404 { 404 } else { 403 }),
-            ));
+            return Ok(Err(Json(
+                json!({ "message": i18n::translate(&locale_code, key, None) }),
+            )
+            .into_response()
+            .with_status(if code == 404 { 404 } else { 403 })));
         }
     }
 
@@ -214,14 +217,12 @@ async fn manageable(
     };
 
     if texture.uploader != user.uid && !user.is_admin() {
-        return Ok(Err(
-            Json(json!({
-                "code": 1,
-                "message": i18n::translate(&locale_code, "skinlib.no-permission", None),
-            }))
-            .into_response()
-            .with_status(403),
-        ));
+        return Ok(Err(Json(json!({
+            "code": 1,
+            "message": i18n::translate(&locale_code, "skinlib.no-permission", None),
+        }))
+        .into_response()
+        .with_status(403)));
     }
 
     Ok(Ok((user, texture)))
@@ -514,8 +515,7 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
     } else {
         options::int_or("private_score_per_storage", 10).await?
     };
-    let cost = file_size * unit
-        + options::int_or("score_per_closet_item", 0).await?
+    let cost = file_size * unit + options::int_or("score_per_closet_item", 0).await?
         - options::int_or("score_award_per_texture", 0).await?;
 
     if user.score < cost {
@@ -607,8 +607,6 @@ async fn duplicate_of(digest: &str, uid: i64) -> laravel::Result<Option<i64>> {
 }
 
 fn parse_public(value: Option<&Value>) -> bool {
-    
-
     match value {
         Some(Value::Bool(flag)) => *flag,
         Some(Value::Number(number)) => number.as_i64().is_some_and(|value| value != 0),

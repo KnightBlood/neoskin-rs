@@ -207,8 +207,7 @@ pub async fn finish(request: Request) -> laravel::Result<Response> {
             Some(&validation::required(&locale_code, "site_name")),
         ));
     }
-    if let Some(message) =
-        validation::password_message(&locale_code, "password", &password, 8, 32)
+    if let Some(message) = validation::password_message(&locale_code, "password", &password, 8, 32)
     {
         return Ok(info_form(&locale_code, Some(&message)));
     }
@@ -363,7 +362,14 @@ fn escape(text: &str) -> String {
 }
 
 /// 按驱动拼连接 URL（用户名/密码里的保留字符做百分号转义）。
-fn connection_url(kind: &str, host: &str, port: &str, user: &str, password: &str, name: &str) -> String {
+fn connection_url(
+    kind: &str,
+    host: &str,
+    port: &str,
+    user: &str,
+    password: &str,
+    name: &str,
+) -> String {
     match kind {
         "sqlite" => format!("sqlite:{name}"),
         "pgsql" => format!(
@@ -416,10 +422,15 @@ fn encode(value: &str) -> String {
 /// 用临时连接试一下能不能连上（PHP `$manager->connection('temp')->getPdo()`）。
 async fn probe(url: &str) -> Result<(), String> {
     let manager = db::manager();
-    manager.add_connection("setup", laravel::config::database::ConnectionConfig::new(url));
+    manager.add_connection(
+        "setup",
+        laravel::config::database::ConnectionConfig::new(url),
+    );
 
     let result = manager
-        .using_connection("setup", async { db::query!("SELECT 1").scalar::<i64>().await })
+        .using_connection("setup", async {
+            db::query!("SELECT 1").scalar::<i64>().await
+        })
         .await;
     manager.remove_connection("setup");
 

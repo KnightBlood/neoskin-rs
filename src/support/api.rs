@@ -109,7 +109,13 @@ pub fn failure(message: impl Into<String>, code: i64) -> Response {
 ///
 /// `path` 用请求的真实 origin + 路径，而不是 `APP_URL`：四端共库时
 /// `APP_URL` 可能与实际访问地址不一致，前端却要用 `links` 直接跳转。
-pub fn paginate(request: &Request, items: Vec<Value>, total: i64, page: i64, per_page: i64) -> Value {
+pub fn paginate(
+    request: &Request,
+    items: Vec<Value>,
+    total: i64,
+    page: i64,
+    per_page: i64,
+) -> Value {
     let last_page = if per_page <= 0 {
         1
     } else {

@@ -165,7 +165,6 @@ pub fn translate_params(locale: &str, key: &str, params: &[(&str, String)]) -> S
     translate(locale, key, Some(&map))
 }
 
-
 /// 生成 `/lang/<locale>.js` 的 JSON 主体（不转义 HTML）。
 pub fn front_end_json(locale: &str) -> String {
     let locale = normalize(locale);
@@ -247,10 +246,7 @@ mod tests {
         overrides.insert("zh_CN", "front-end", "auth.login", "登录吧");
 
         let (translated, bundle) = scope_overrides(overrides, async {
-            (
-                translate("zh_CN", "zzz.k", None),
-                front_end_json("zh_CN"),
-            )
+            (translate("zh_CN", "zzz.k", None), front_end_json("zh_CN"))
         })
         .await;
 

@@ -80,7 +80,10 @@ pub async fn remote_info(locale_code: &str) -> Result<Remote, String> {
         return Err(format!("HTTP status code: {}", response.status().as_u16()));
     }
 
-    let info: Remote = response.json().await.map_err(|_| source_error(locale_code))?;
+    let info: Remote = response
+        .json()
+        .await
+        .map_err(|_| source_error(locale_code))?;
     if info.spec != Some(SPEC) {
         return Err(crate::support::i18n::translate(
             locale_code,
@@ -116,7 +119,9 @@ impl Pending {
     }
 
     pub fn from_json(raw: &str) -> Option<Self> {
-        serde_json::from_str(raw).ok().filter(|value: &Self| !value.id.is_empty())
+        serde_json::from_str(raw)
+            .ok()
+            .filter(|value: &Self| !value.id.is_empty())
     }
 
     /// 页面上展示的 `package` 字段。
@@ -211,8 +216,8 @@ struct Entries {
 
 fn read_entries(archive: &Path) -> laravel::Result<Entries> {
     let file = std::fs::File::open(archive)?;
-    let mut zip = zip::ZipArchive::new(file)
-        .map_err(|_| laravel::Error::msg("请选择有效的 ZIP 运行包。"))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|_| laravel::Error::msg("请选择有效的 ZIP 运行包。"))?;
 
     if zip.len() > MAX_FILES {
         return Err(laravel::Error::msg(format!(
@@ -230,7 +235,10 @@ fn read_entries(archive: &Path) -> laravel::Result<Entries> {
         if !safe_entry(&name) {
             return Err(laravel::Error::msg(format!("更新包包含非法路径：{name}")));
         }
-        if entry.unix_mode().is_some_and(|mode| mode & 0o170_000 == 0o120_000) {
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170_000 == 0o120_000)
+        {
             return Err(laravel::Error::msg("更新包应使用普通文件和目录。"));
         }
         total += entry.size();
@@ -334,8 +342,8 @@ fn safe_entry(name: &str) -> bool {
 
 fn write_entries(entries: &Entries, target: &Path) -> laravel::Result<()> {
     let file = std::fs::File::open(&entries.source)?;
-    let mut zip = zip::ZipArchive::new(file)
-        .map_err(|_| laravel::Error::msg("请选择有效的 ZIP 运行包。"))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|_| laravel::Error::msg("请选择有效的 ZIP 运行包。"))?;
 
     for (relative, index) in &entries.items {
         let mut entry = zip
@@ -392,10 +400,7 @@ mod tests {
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "neoskin-update-{tag}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("neoskin-update-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建目录");
 
@@ -411,7 +416,10 @@ mod tests {
         write_zip(
             &archive,
             &[
-                ("dist/config/app.php", "<?php return ['version' => '6.1.0_patch'];\n"),
+                (
+                    "dist/config/app.php",
+                    "<?php return ['version' => '6.1.0_patch'];\n",
+                ),
                 ("dist/public/index.html", "<html></html>"),
             ],
         );

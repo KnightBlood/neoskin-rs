@@ -58,7 +58,11 @@ impl Manifest {
 
     /// `enchants.conflicts`（名称 → 版本约束）。
     pub fn conflicts(&self) -> Map<String, Value> {
-        Self::object(self.enchants.as_ref().and_then(|value| value.get("conflicts")))
+        Self::object(
+            self.enchants
+                .as_ref()
+                .and_then(|value| value.get("conflicts")),
+        )
     }
 
     /// `enchants.icon`，缺省是自带的插头图标。
@@ -455,7 +459,10 @@ fn unsatisfied_of(enabled: &Map<String, Value>, manifest: &Manifest) -> Map<Stri
                     }
                 }
                 None => {
-                    result.insert(name, json!({ "version": null, "constraint": constraint_text }));
+                    result.insert(
+                        name,
+                        json!({ "version": null, "constraint": constraint_text }),
+                    );
                 }
             },
         }
@@ -503,22 +510,21 @@ pub fn format_unresolved(
             .and_then(Value::as_str)
             .unwrap_or("*");
 
-        reasons.push(if detail.get("version").is_some_and(|value| !value.is_null()) {
-            i18n::translate_params(
-                locale_code,
-                "admin.plugins.operations.unsatisfied.version",
-                &[
-                    ("title", title),
-                    ("constraint", constraint.to_string()),
-                ],
-            )
-        } else {
-            i18n::translate_params(
-                locale_code,
-                "admin.plugins.operations.unsatisfied.disabled",
-                &[("name", title)],
-            )
-        });
+        reasons.push(
+            if detail.get("version").is_some_and(|value| !value.is_null()) {
+                i18n::translate_params(
+                    locale_code,
+                    "admin.plugins.operations.unsatisfied.version",
+                    &[("title", title), ("constraint", constraint.to_string())],
+                )
+            } else {
+                i18n::translate_params(
+                    locale_code,
+                    "admin.plugins.operations.unsatisfied.disabled",
+                    &[("name", title)],
+                )
+            },
+        );
     }
 
     for name in conflicts.keys() {
@@ -627,10 +633,7 @@ mod tests {
         let plugins = manager.scan();
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].manifest.name, "hello");
-        assert_eq!(
-            manager.readme(&plugins[0]).as_deref(),
-            Some("# 你好")
-        );
+        assert_eq!(manager.readme(&plugins[0]).as_deref(), Some("# 你好"));
 
         // 解压：正常条目落盘，目录穿越被拒。
         let archive = root.join("plugin.zip");

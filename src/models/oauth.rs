@@ -108,11 +108,10 @@ impl Client {
 
     /// Passport 的 `personal_access` 客户端（`/oauth/personal-access-tokens` 用）。
     pub async fn personal_access_client() -> laravel::Result<Option<Self>> {
-        let Some(client_id) = db::query!(
-            "SELECT client_id FROM oauth_personal_access_clients ORDER BY id LIMIT 1"
-        )
-        .scalar::<i64>()
-        .await?
+        let Some(client_id) =
+            db::query!("SELECT client_id FROM oauth_personal_access_clients ORDER BY id LIMIT 1")
+                .scalar::<i64>()
+                .await?
         else {
             return Ok(None);
         };

@@ -50,22 +50,22 @@ impl Player {
     }
 
     pub async fn count_of(uid: i64) -> laravel::Result<i64> {
-        Ok(
-            db::query!("SELECT COUNT(*) FROM players WHERE uid = {uid}")
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0),
-        )
+        Ok(db::query!("SELECT COUNT(*) FROM players WHERE uid = {uid}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0))
     }
 
     /// 管理端列表的总条数（`q` 为空时是全部角色）。
     pub async fn count_search(keyword: &str, pattern: &str) -> laravel::Result<i64> {
-        Ok(db::query!(
-            "SELECT COUNT(*) FROM players WHERE ({keyword} = '' OR name LIKE {pattern})"
+        Ok(
+            db::query!(
+                "SELECT COUNT(*) FROM players WHERE ({keyword} = '' OR name LIKE {pattern})"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0),
         )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0))
     }
 
     /// 管理端列表的一页（新的在前）。

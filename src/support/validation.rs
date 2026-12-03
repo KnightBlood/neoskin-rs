@@ -55,7 +55,13 @@ pub fn captcha(locale: &str, recaptcha: bool) -> String {
 }
 
 /// 复刻 Laravel `required|min:N|max:M` 的字符串规则：空值只报 required。
-pub fn password_message(locale: &str, field: &str, value: &str, min: usize, max: usize) -> Option<String> {
+pub fn password_message(
+    locale: &str,
+    field: &str,
+    value: &str,
+    min: usize,
+    max: usize,
+) -> Option<String> {
     let length = value.chars().count();
 
     if value.is_empty() {

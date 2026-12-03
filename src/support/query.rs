@@ -62,7 +62,8 @@ pub fn keyword(request: &Request) -> (String, String) {
     (text, pattern)
 }
 
-pub fn percent_decode(value: &str) -> String {    let bytes = value.as_bytes();
+pub fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
 

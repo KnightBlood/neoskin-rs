@@ -12,7 +12,9 @@ use laravel::db;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::models::user::{PERMISSION_ADMIN, PERMISSION_BANNED, PERMISSION_NORMAL, PERMISSION_SUPER_ADMIN, User};
+use crate::models::user::{
+    PERMISSION_ADMIN, PERMISSION_BANNED, PERMISSION_NORMAL, PERMISSION_SUPER_ADMIN, User,
+};
 use crate::support::api::{api_admin, require_admin};
 use crate::support::{api, hash, i18n, locale, query, storage, validation};
 
@@ -147,13 +149,22 @@ async fn set_email(target: &User, request: &Request) -> laravel::Result<Response
     let email = text_of(&body, "email").trim().to_string();
 
     if email.is_empty() {
-        return Ok(validation::one("email", validation::required(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::required(&locale_code, "email"),
+        ));
     }
     if !email.contains('@') || email.starts_with('@') || email.ends_with('@') {
-        return Ok(validation::one("email", validation::email(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::email(&locale_code, "email"),
+        ));
     }
     if email != target.email && User::find_by_email(&email).await?.is_some() {
-        return Ok(validation::one("email", validation::unique(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::unique(&locale_code, "email"),
+        ));
     }
 
     let uid = target.uid;
@@ -216,8 +227,7 @@ async fn set_password(target: &User, request: &Request) -> laravel::Result<Respo
     let password = text_of(&body, "password");
 
     // PHP: required|string|min:8|max:16。
-    if let Some(message) =
-        validation::password_message(&locale_code, "password", &password, 8, 16)
+    if let Some(message) = validation::password_message(&locale_code, "password", &password, 8, 16)
     {
         return Ok(validation::one("password", message));
     }
@@ -257,7 +267,11 @@ async fn set_score(target: &User, request: &Request) -> laravel::Result<Response
     ))
 }
 
-async fn set_permission(admin: &User, target: &User, request: &Request) -> laravel::Result<Response> {
+async fn set_permission(
+    admin: &User,
+    target: &User,
+    request: &Request,
+) -> laravel::Result<Response> {
     let locale_code = locale::resolve(request, request.session().ok());
     let body: Value = request.parse()?;
     let Some(permission) = int_of(&body, "permission") else {
@@ -315,7 +329,11 @@ async fn destroy(target: &User, request: &Request) -> laravel::Result<Response> 
 }
 
 /// 写动作签名统一成 `(admin, target, request)`；忽略操作者的直接用 `_admin`。
-async fn email_action(_admin: &User, target: &User, request: &Request) -> laravel::Result<Response> {
+async fn email_action(
+    _admin: &User,
+    target: &User,
+    request: &Request,
+) -> laravel::Result<Response> {
     set_email(target, request).await
 }
 
@@ -343,7 +361,11 @@ async fn password_action(
     set_password(target, request).await
 }
 
-async fn score_action(_admin: &User, target: &User, request: &Request) -> laravel::Result<Response> {
+async fn score_action(
+    _admin: &User,
+    target: &User,
+    request: &Request,
+) -> laravel::Result<Response> {
     set_score(target, request).await
 }
 
@@ -355,7 +377,11 @@ async fn permission_action(
     set_permission(admin, target, request).await
 }
 
-async fn delete_action(_admin: &User, target: &User, request: &Request) -> laravel::Result<Response> {
+async fn delete_action(
+    _admin: &User,
+    target: &User,
+    request: &Request,
+) -> laravel::Result<Response> {
     destroy(target, request).await
 }
 
@@ -379,7 +405,10 @@ pub async fn verification_web(
 }
 
 /// `PUT /admin/users/{user}/nickname`。
-pub async fn nickname_web(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn nickname_web(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match target(&request, parse_id(&id), None).await? {
         Ok((admin, target)) => nickname_action(&admin, &target, &request).await,
         Err(response) => Ok(response),
@@ -387,7 +416,10 @@ pub async fn nickname_web(Params(id): Params<String>, request: Request) -> larav
 }
 
 /// `PUT /admin/users/{user}/password`。
-pub async fn password_web(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn password_web(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match target(&request, parse_id(&id), None).await? {
         Ok((admin, target)) => password_action(&admin, &target, &request).await,
         Err(response) => Ok(response),
@@ -441,7 +473,10 @@ pub async fn verification_api(
 }
 
 /// `PUT /api/admin/users/{user}/nickname`。
-pub async fn nickname_api(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn nickname_api(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match target(&request, parse_id(&id), Some(&SCOPES_WRITE)).await? {
         Ok((admin, target)) => nickname_action(&admin, &target, &request).await,
         Err(response) => Ok(response),
@@ -449,7 +484,10 @@ pub async fn nickname_api(Params(id): Params<String>, request: Request) -> larav
 }
 
 /// `PUT /api/admin/users/{user}/password`。
-pub async fn password_api(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn password_api(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match target(&request, parse_id(&id), Some(&SCOPES_WRITE)).await? {
         Ok((admin, target)) => password_action(&admin, &target, &request).await,
         Err(response) => Ok(response),

@@ -134,7 +134,9 @@ pub fn cookie(value: String, secure: bool) -> Cookie {
 
 /// 删除记住我 cookie。
 pub fn forget_cookie() -> Cookie {
-    Cookie::new(REMEMBER_COOKIE, "").path("/").max_age(0.seconds())
+    Cookie::new(REMEMBER_COOKIE, "")
+        .path("/")
+        .max_age(0.seconds())
 }
 
 #[cfg(test)]

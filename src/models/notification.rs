@@ -56,12 +56,7 @@ impl Notification {
         Ok(())
     }
 
-    pub async fn insert(
-        uid: i64,
-        id: &str,
-        data: &str,
-        now: DateTime,
-    ) -> laravel::Result<()> {
+    pub async fn insert(uid: i64, id: &str, data: &str, now: DateTime) -> laravel::Result<()> {
         // 反斜杠在 MySQL 的字符串字面量里是转义符，所以类名一律走绑定参数。
         let notifiable_type = NOTIFIABLE_USER;
         let notification_type = "App\\Notifications\\SiteMessage";

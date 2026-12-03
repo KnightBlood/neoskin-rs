@@ -23,7 +23,12 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
     let session = request.session()?;
     let body: LoginInput = request.parse()?;
 
-    let identification = body.identification.as_deref().unwrap_or_default().trim().to_string();
+    let identification = body
+        .identification
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     let password = body.password.as_deref().unwrap_or_default();
 
     // PHP 端用 `Validator::make` 一次收齐两个字段的错误，这里保持一致。
@@ -48,7 +53,10 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         let secret = options::get("recaptcha_secretkey").await?;
         let recaptcha = captcha::is_recaptcha_enabled(secret.as_deref());
         if !captcha::verify(session, body.captcha.as_deref().unwrap_or_default()).await {
-            return Ok(validation::one("captcha", validation::captcha(&locale_code, recaptcha)));
+            return Ok(validation::one(
+                "captcha",
+                validation::captcha(&locale_code, recaptcha),
+            ));
         }
     }
 
@@ -66,14 +74,16 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
             "code": 2,
             "message": "用户不存在。",
             "data": { "reason": "user" },
-        })).into_response());
+        }))
+        .into_response());
     };
 
     if user.is_banned() {
         return Ok(Json(json!({
             "code": 3,
             "message": "该账户已被封禁。",
-        })).into_response());
+        }))
+        .into_response());
     }
 
     if !hash::verify_password(&user.password, password) {
@@ -82,7 +92,8 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
             "code": 1,
             "message": "密码错误。",
             "data": { "reason": "password" },
-        })).into_response());
+        }))
+        .into_response());
     }
     login_fails::clear(&ip);
 
@@ -101,7 +112,11 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
     .into_response();
 
     if body.keep {
-        let token = match user.remember_token.as_deref().filter(|value| !value.is_empty()) {
+        let token = match user
+            .remember_token
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
             Some(token) => token.to_string(),
             None => {
                 let token = remember::random_token();
@@ -135,7 +150,8 @@ pub async fn logout(request: Request) -> laravel::Result<Response> {
         auth::logout(session)?;
     }
 
-    Ok(Json(json!({ "code": 0, "message": "已登出。" })).into_response()
+    Ok(Json(json!({ "code": 0, "message": "已登出。" }))
+        .into_response()
         .with_cookie(remember::forget_cookie()))
 }
 
@@ -200,13 +216,22 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     let email = body.email.as_deref().unwrap_or_default().trim().to_string();
     let password = body.password.as_deref().unwrap_or_default();
     if email.is_empty() {
-        return Ok(validation::one("email", validation::required(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::required(&locale_code, "email"),
+        ));
     }
     if !is_email(&email) {
-        return Ok(validation::one("email", validation::email(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::email(&locale_code, "email"),
+        ));
     }
     if User::find_by_email(&email).await?.is_some() {
-        return Ok(validation::one("email", validation::unique(&locale_code, "email")));
+        return Ok(validation::one(
+            "email",
+            validation::unique(&locale_code, "email"),
+        ));
     }
 
     if let Some(message) = validation::password_message(&locale_code, "password", password, 8, 32) {
@@ -229,9 +254,17 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     }
 
     let display_name = if register_with_player {
-        body.player_name.as_deref().unwrap_or_default().trim().to_string()
+        body.player_name
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     } else {
-        body.nickname.as_deref().unwrap_or_default().trim().to_string()
+        body.nickname
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     };
 
     if register_with_player {
@@ -276,7 +309,8 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
         return Ok(Json(json!({
             "code": 1,
             "message": format!("你在本站注册的账号已达到上限 {regs_per_ip} 个，无法继续注册"),
-        })).into_response());
+        }))
+        .into_response());
     }
 
     let initial_score = options::int_or("user_initial_score", 1000).await?;
@@ -401,7 +435,10 @@ fn forgot_too_frequent(ip: &str) -> bool {
 
 /// `GET /auth/forgot`：邮件未配置时 503，已登录跳回用户中心。
 pub async fn forgot_page(request: Request) -> laravel::Result<Response> {
-    if crate::support::auth::current_user(&request).await?.is_some() {
+    if crate::support::auth::current_user(&request)
+        .await?
+        .is_some()
+    {
         return Ok(redirect_to("/user"));
     }
     if !mail_available().await? {
@@ -479,11 +516,7 @@ pub async fn handle_forgot(request: Request) -> laravel::Result<Response> {
 
     let uid = user.uid;
     let path = format!("/auth/reset/{uid}");
-    let signed = signed::signed_path(
-        &path,
-        &[("uid", uid.to_string())],
-        Some(3600),
-    )?;
+    let signed = signed::signed_path(&path, &[("uid", uid.to_string())], Some(3600))?;
     let url = format!("{}{}", request.origin(), signed);
     let site_name = options::localized(&locale_code, "site_name").await?;
     let html = format!(
@@ -517,7 +550,10 @@ fn forbidden(locale_code: &str, key: &str) -> Response {
 }
 
 /// `GET /auth/reset/{uid}`：签名有效才渲染重置页。
-pub async fn reset_page(Params(uid): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn reset_page(
+    Params(uid): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     let locale_code = current_locale(&request);
     if !signed::has_valid_signature(&request) {
         return Ok(forbidden(&locale_code, "auth.reset.invalid"));
@@ -564,8 +600,7 @@ pub async fn handle_reset(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if let Some(message) =
-        validation::password_message(&locale_code, "password", &password, 8, 32)
+    if let Some(message) = validation::password_message(&locale_code, "password", &password, 8, 32)
     {
         return Ok(validation::one("password", message));
     }
@@ -777,7 +812,11 @@ pub async fn send_verification_email(request: Request) -> laravel::Result<Respon
         let mut params = Map::new();
         params.insert("msg".into(), json!(error));
         return Ok(api::failure(
-            crate::support::i18n::translate(&locale_code, "user.verification.failed", Some(&params)),
+            crate::support::i18n::translate(
+                &locale_code,
+                "user.verification.failed",
+                Some(&params),
+            ),
             2,
         ));
     }

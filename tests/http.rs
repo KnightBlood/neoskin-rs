@@ -87,7 +87,10 @@ async fn bootstrap_matches_contract(app: Application) {
     response.assert_json_path("data.user", json!(null));
 
     let payload = response.json();
-    assert_eq!(payload["data"]["locales"].as_array().map(Vec::len), Some(13));
+    assert_eq!(
+        payload["data"]["locales"].as_array().map(Vec::len),
+        Some(13)
+    );
     assert!(
         payload["data"]["csrfToken"]
             .as_str()
@@ -120,11 +123,15 @@ async fn texture_and_avatar_endpoints(app: Application) {
 
     app.get("/avatar/1").await.assert_ok();
     app.get("/avatar/player/Steve").await.assert_ok();
-    app.get(format!("/avatar/hash/{SKIN_HASH}")).await.assert_ok();
+    app.get(format!("/avatar/hash/{SKIN_HASH}"))
+        .await
+        .assert_ok();
     app.get("/preview/1").await.assert_ok();
 
     // 非法 hash 不会穿越目录。
-    app.get("/textures/..%2F..%2Fetc%2Fpasswd").await.assert_not_found();
+    app.get("/textures/..%2F..%2Fetc%2Fpasswd")
+        .await
+        .assert_not_found();
 }
 
 #[laravel::test(app = neoskin_rs::testing::create)]
@@ -180,9 +187,7 @@ async fn login_validates_empty_fields(app: Application) {
             .is_some_and(|text| text.contains("不能为空") && !text.contains("field is required"))
     });
     response.assert_json_path_where::<Vec<String>>("errors.password", |messages| {
-        messages
-            .first()
-            .is_some_and(|text| text.contains("密码"))
+        messages.first().is_some_and(|text| text.contains("密码"))
     });
     // Laravel 在多个错误时追加 "(and N more errors)"。
     response.assert_json_path_where::<String>("message", |text| text.contains("more error"));
@@ -238,7 +243,10 @@ async fn api_players_lists_own_roles(app: Application) {
     assert_eq!(payload[0]["last_modified"], json!("2026-12-01 08:00:00"));
 
     // 单个角色：自己的可读，别人的是 code 1。
-    let one = app.get("/api/players/Steve").with_cookies_from(&login).await;
+    let one = app
+        .get("/api/players/Steve")
+        .with_cookies_from(&login)
+        .await;
     one.assert_ok();
     one.assert_json_path("name", json!("Steve"));
 
@@ -437,9 +445,7 @@ async fn shell_injects_csrf_and_bootstrap(app: Application) {
 
 #[laravel::test(app = neoskin_rs::testing::create)]
 async fn shell_serves_hashed_assets(app: Application) {
-    let response = app
-        .get("/app-next/site/assets/index-fU0N2UJu.js")
-        .await;
+    let response = app.get("/app-next/site/assets/index-fU0N2UJu.js").await;
 
     response.assert_ok();
     response.assert_header("content-type", "application/javascript; charset=utf-8");
@@ -501,7 +507,9 @@ async fn private_texture_is_hidden_from_anonymous(app: Application) {
     app.get("/texture/1").await.assert_status(403);
     app.get("/skinlib/info/1").await.assert_status(403);
     // 匿名列表里也不应出现。
-    app.get("/skinlib/list").await.assert_json_path("total", json!(0));
+    app.get("/skinlib/list")
+        .await
+        .assert_json_path("total", json!(0));
 
     // 本人登录后可读。
     let login = login_as_steve(&app).await;
@@ -714,7 +722,10 @@ async fn user_profile_requires_login_and_returns_fields(app: Application) {
     let (uid, _) = seed_player().await;
     let login = login_as_steve(&app).await;
 
-    let response = app.get("/user/profile/data").with_cookies_from(&login).await;
+    let response = app
+        .get("/user/profile/data")
+        .with_cookies_from(&login)
+        .await;
     response.assert_ok();
     response.assert_json_path("uid", json!(uid));
     response.assert_json_path("email", json!("steve@example.com"));
@@ -830,10 +841,7 @@ async fn user_score_info_and_sign(app: Application) {
     let _ = seed_player().await;
     let login = login_as_steve(&app).await;
 
-    let response = app
-        .get("/user/score-info")
-        .with_cookies_from(&login)
-        .await;
+    let response = app.get("/user/score-info").with_cookies_from(&login).await;
     response.assert_ok();
     response.assert_json_path("user.score", json!(1000));
     response.assert_json_path("usage.players", json!(1));
@@ -1486,7 +1494,10 @@ async fn withdrawn_communication_hides_message(app: Application) {
     send_broadcast(&app, &admin_login, "会被撤回", "内容").await;
 
     let inbox = app.get("/api/user/inbox").with_cookies_from(&login).await;
-    let id = inbox.json()["data"][0]["id"].as_str().expect("id").to_string();
+    let id = inbox.json()["data"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
 
     // 撤回通信后，站内信不再可见（列表为空、详情 404）。
     let migration_guard = "withdrawn";
@@ -1572,13 +1583,12 @@ async fn seed_client(uid: i64, name: &str, redirect: &str) -> (i64, String) {
     .await
     .expect("insert client");
 
-    let id = db::query!(
-        "SELECT id FROM oauth_clients WHERE name = {name} ORDER BY id DESC LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await
-    .expect("query client")
-    .expect("client id");
+    let id =
+        db::query!("SELECT id FROM oauth_clients WHERE name = {name} ORDER BY id DESC LIMIT 1")
+            .scalar::<i64>()
+            .await
+            .expect("query client")
+            .expect("client id");
 
     (id, secret.to_string())
 }
@@ -1697,7 +1707,10 @@ async fn oauth_authorization_code_flow(app: Application) {
         .await;
     approved.assert_status(302);
     let location = approved.header("location").unwrap_or_default().to_string();
-    assert!(location.starts_with("https://example.com/cb?code="), "{location}");
+    assert!(
+        location.starts_with("https://example.com/cb?code="),
+        "{location}"
+    );
     assert!(location.ends_with("&state=xyz"), "{location}");
     let code = location
         .split("code=")
@@ -1755,7 +1768,10 @@ async fn oauth_authorization_code_flow(app: Application) {
         .expect("new access token")
         .to_string();
     assert_ne!(new_access, access);
-    app.get("/api/user").token(&access).await.assert_unauthorized();
+    app.get("/api/user")
+        .token(&access)
+        .await
+        .assert_unauthorized();
     app.get("/api/user").token(&new_access).await.assert_ok();
 }
 
@@ -1864,13 +1880,19 @@ async fn oauth_personal_access_tokens_roundtrip(app: Application) {
         .await;
     list.assert_ok();
     assert_eq!(list.json().as_array().map(Vec::len), Some(1));
-    assert_eq!(list.json()[0]["client"]["name"], json!("NeoSkin Personal Access Client"));
+    assert_eq!(
+        list.json()[0]["client"]["name"],
+        json!("NeoSkin Personal Access Client")
+    );
 
     app.delete(format!("/oauth/personal-access-tokens/{token_id}"))
         .with_cookies_from(&login)
         .await
         .assert_status(204);
-    app.get("/api/user").token(&access).await.assert_unauthorized();
+    app.get("/api/user")
+        .token(&access)
+        .await
+        .assert_unauthorized();
 
     // /oauth/tokens 同样能列出（此处已撤销，列表为空）。
     let tokens = app.get("/oauth/tokens").with_cookies_from(&login).await;
@@ -2044,7 +2066,9 @@ async fn bind_email_and_verify_flow(app: Application) {
     assert_eq!(bound.email, "bound@example.com");
 
     // 邮箱验证：开关关闭时直接拒绝。
-    app.get("/auth/verify/1").await.assert_json_path("code", json!(1));
+    app.get("/auth/verify/1")
+        .await
+        .assert_json_path("code", json!(1));
 
     neoskin_rs::support::options::set("require_verification", "true")
         .await
@@ -2055,8 +2079,9 @@ async fn bind_email_and_verify_flow(app: Application) {
         .await
         .assert_status(403);
 
-    let signed = neoskin_rs::support::signed::signed_path(&format!("/auth/verify/{uid}"), &[], None)
-        .expect("sign");
+    let signed =
+        neoskin_rs::support::signed::signed_path(&format!("/auth/verify/{uid}"), &[], None)
+            .expect("sign");
     app.get(&signed).await.assert_ok();
 
     // 邮箱不匹配 → 422。
@@ -2114,7 +2139,10 @@ async fn admin_dashboard_requires_admin(app: Application) {
     response.assert_json_path("storageHuman", json!("1KB"));
 
     // 管理端页面壳不鉴权（能否进管理端由 SPA 依 bootstrap 判断）。
-    app.get("/admin").await.assert_ok().assert_see("id=\"root\"");
+    app.get("/admin")
+        .await
+        .assert_ok()
+        .assert_see("id=\"root\"");
     assert!(uid > 0);
 }
 
@@ -2176,10 +2204,7 @@ async fn admin_status_reports_runtime(app: Application) {
 
     let payload = response.json();
     for key in ["version", "env", "debug", "commit", "laravel"] {
-        assert!(
-            payload["bs"][key].is_string(),
-            "bs.{key} 缺失：{payload}"
-        );
+        assert!(payload["bs"][key].is_string(), "bs.{key} 缺失：{payload}");
     }
     assert_eq!(payload["bs"]["env"], json!("testing"));
     assert_eq!(payload["plugins"], json!([]));
@@ -2194,7 +2219,9 @@ async fn admin_option_groups_roundtrip(app: Application) {
     let login = login_as_steve(&app).await;
     let admin_login = login_as(&app, "admin@example.com").await;
 
-    app.get("/api/admin/options/score").await.assert_unauthorized();
+    app.get("/api/admin/options/score")
+        .await
+        .assert_unauthorized();
     app.get("/api/admin/options/score")
         .with_cookies_from(&login)
         .await
@@ -2781,7 +2808,10 @@ async fn admin_i18n_translations_crud(app: Application) {
     let admin_login = login_as(&app, "admin@example.com").await;
 
     // 页面壳不鉴权；列表则要求管理员。
-    app.get("/admin/i18n").await.assert_ok().assert_see("id=\"root\"");
+    app.get("/admin/i18n")
+        .await
+        .assert_ok()
+        .assert_see("id=\"root\"");
     app.get("/admin/i18n/list").await.assert_unauthorized();
     app.get("/admin/i18n/list")
         .with_cookies_from(&login)
@@ -2997,8 +3027,13 @@ async fn admin_update_endpoints_require_super_admin(app: Application) {
         .expect("设置更新源");
 
     // 页面壳不鉴权，接口要求超管。
-    app.get("/admin/update").await.assert_ok().assert_see("id=\"root\"");
-    app.get("/api/admin/update/info").await.assert_unauthorized();
+    app.get("/admin/update")
+        .await
+        .assert_ok()
+        .assert_see("id=\"root\"");
+    app.get("/api/admin/update/info")
+        .await
+        .assert_unauthorized();
     app.get("/api/admin/update/info")
         .with_cookies_from(&login)
         .await
@@ -3024,7 +3059,9 @@ async fn admin_update_endpoints_require_super_admin(app: Application) {
     // 连不上更新源时会把原因带回来。
     let payload = response.json();
     assert!(
-        payload["error"].as_str().is_some_and(|text| !text.is_empty()),
+        payload["error"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
         "{payload}"
     );
 
@@ -3062,27 +3099,36 @@ async fn setup_wizard_creates_super_admin(app: Application) {
     app.get("/setup").await.assert_ok().assert_see("安装程序");
     // 测试库连得上，数据库这一步直接跳到信息页。
     app.get("/setup/database").await.assert_status(302);
-    app.get("/setup/info").await.assert_ok().assert_see("填写信息");
+    app.get("/setup/info")
+        .await
+        .assert_ok()
+        .assert_see("填写信息");
 
     // 校验失败时回显表单。
     app.post("/setup/finish")
-        .json(json!({ "email": "not-an-email", "nickname": "站长", "site_name": "测试站",
-                      "password": "password", "password_confirmation": "password" }))
+        .json(
+            json!({ "email": "not-an-email", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "password" }),
+        )
         .await
         .assert_ok()
         .assert_see("填写信息");
 
     app.post("/setup/finish")
-        .json(json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
-                      "password": "password", "password_confirmation": "different" }))
+        .json(
+            json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "different" }),
+        )
         .await
         .assert_ok()
         .assert_see("填写信息");
 
     // 正常完成：建超级管理员 + 写选项 + 加锁。
     app.post("/setup/finish")
-        .json(json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
-                      "password": "password", "password_confirmation": "password" }))
+        .json(
+            json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "password" }),
+        )
         .await
         .assert_ok()
         .assert_see("安装成功");
@@ -3091,20 +3137,30 @@ async fn setup_wizard_creates_super_admin(app: Application) {
         .await
         .expect("查询")
         .expect("应创建超级管理员");
-    assert_eq!(user.permission, neoskin_rs::models::user::PERMISSION_SUPER_ADMIN);
+    assert_eq!(
+        user.permission,
+        neoskin_rs::models::user::PERMISSION_SUPER_ADMIN
+    );
     assert!(user.verified);
     assert_eq!(
-        neoskin_rs::support::options::string_or("site_name", "").await.expect("选项"),
+        neoskin_rs::support::options::string_or("site_name", "")
+            .await
+            .expect("选项"),
         "测试站"
     );
     assert!(lock.exists(), "应写入 install.lock");
 
     // 加锁后再访问，任何一步都显示「已安装」。
     app.get("/setup").await.assert_ok().assert_see("已安装过");
-    app.get("/setup/info").await.assert_ok().assert_see("已安装过");
+    app.get("/setup/info")
+        .await
+        .assert_ok()
+        .assert_see("已安装过");
     app.post("/setup/finish")
-        .json(json!({ "email": "x@example.com", "nickname": "x", "site_name": "x",
-                      "password": "password", "password_confirmation": "password" }))
+        .json(
+            json!({ "email": "x@example.com", "nickname": "x", "site_name": "x",
+                      "password": "password", "password_confirmation": "password" }),
+        )
         .await
         .assert_ok()
         .assert_see("已安装过");

@@ -14,7 +14,14 @@ use serde_json::{Value, json};
 use crate::support::markdown;
 
 /// 合法的色调（Bootstrap 4 的语义色）。
-pub const TONES: [&str; 6] = ["info", "success", "warning", "danger", "primary", "secondary"];
+pub const TONES: [&str; 6] = [
+    "info",
+    "success",
+    "warning",
+    "danger",
+    "primary",
+    "secondary",
+];
 
 /// 单块数量上限（PHP `blocks|max:80`）。
 pub const MAX_BLOCKS: usize = 80;

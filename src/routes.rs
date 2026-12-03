@@ -5,9 +5,9 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_update, admin_users, assets, auth,
-    closet, home, ignition, lang, notification, oauth,
-    player, report, setup, skinlib, spa, texture, user,
+    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_update,
+    admin_users, assets, auth, closet, home, ignition, lang, notification, oauth, player, report,
+    setup, skinlib, spa, texture, user,
 };
 
 pub fn web(route: &mut Router) {
@@ -146,15 +146,33 @@ pub fn web(route: &mut Router) {
     route.put("/admin/users/{user}/nickname", admin_users::nickname_web);
     route.put("/admin/users/{user}/password", admin_users::password_web);
     route.put("/admin/users/{user}/score", admin_users::score_web);
-    route.put("/admin/users/{user}/permission", admin_users::permission_web);
-    route.put("/admin/users/{user}/verification", admin_users::verification_web);
+    route.put(
+        "/admin/users/{user}/permission",
+        admin_users::permission_web,
+    );
+    route.put(
+        "/admin/users/{user}/verification",
+        admin_users::verification_web,
+    );
     route.delete("/admin/users/{user}", admin_users::delete_web);
     route.put("/api/admin/users/{user}/email", admin_users::email_api);
-    route.put("/api/admin/users/{user}/nickname", admin_users::nickname_api);
-    route.put("/api/admin/users/{user}/password", admin_users::password_api);
+    route.put(
+        "/api/admin/users/{user}/nickname",
+        admin_users::nickname_api,
+    );
+    route.put(
+        "/api/admin/users/{user}/password",
+        admin_users::password_api,
+    );
     route.put("/api/admin/users/{user}/score", admin_users::score_api);
-    route.put("/api/admin/users/{user}/permission", admin_users::permission_api);
-    route.put("/api/admin/users/{user}/verification", admin_users::verification_api);
+    route.put(
+        "/api/admin/users/{user}/permission",
+        admin_users::permission_api,
+    );
+    route.put(
+        "/api/admin/users/{user}/verification",
+        admin_users::verification_api,
+    );
     route.delete("/api/admin/users/{user}", admin_users::delete_api);
 
     // 管理端：角色管理
@@ -163,11 +181,20 @@ pub fn web(route: &mut Router) {
     route.get("/api/admin/players", admin_players::list_api);
     route.put("/admin/players/{player}/name", admin_players::name_web);
     route.put("/admin/players/{player}/owner", admin_players::owner_web);
-    route.put("/admin/players/{player}/textures", admin_players::texture_web);
+    route.put(
+        "/admin/players/{player}/textures",
+        admin_players::texture_web,
+    );
     route.delete("/admin/players/{player}", admin_players::delete_web);
     route.put("/api/admin/players/{player}/name", admin_players::name_api);
-    route.put("/api/admin/players/{player}/owner", admin_players::owner_api);
-    route.put("/api/admin/players/{player}/textures", admin_players::texture_api);
+    route.put(
+        "/api/admin/players/{player}/owner",
+        admin_players::owner_api,
+    );
+    route.put(
+        "/api/admin/players/{player}/textures",
+        admin_players::texture_api,
+    );
     route.delete("/api/admin/players/{player}", admin_players::delete_api);
 
     // 管理端：公告与站内信
@@ -186,7 +213,10 @@ pub fn web(route: &mut Router) {
         "/admin/communications/{communication}/withdraw",
         admin_communications::withdraw,
     );
-    route.post("/admin/communications/preview", admin_communications::preview);
+    route.post(
+        "/admin/communications/preview",
+        admin_communications::preview,
+    );
     route.post("/admin/communications/import", admin_communications::import);
 
     // 管理端：衣柜管理
@@ -207,7 +237,10 @@ pub fn web(route: &mut Router) {
     route.post("/admin/plugins/wget", admin_plugins::wget);
     route.get("/admin/plugins/market", admin_plugins::market_page);
     route.get("/admin/plugins/market/list", admin_plugins::market_list);
-    route.post("/admin/plugins/market/download", admin_plugins::market_download);
+    route.post(
+        "/admin/plugins/market/download",
+        admin_plugins::market_download,
+    );
 
     // 管理端：在线更新（限超管）
     route.get("/admin/update", admin_update::page);
@@ -249,7 +282,10 @@ pub fn web(route: &mut Router) {
     route.delete("/oauth/tokens/{token}", oauth::delete_token);
     route.get("/oauth/personal-access-tokens", oauth::personal_tokens);
     route.post("/oauth/personal-access-tokens", oauth::store_personal_token);
-    route.delete("/oauth/personal-access-tokens/{token}", oauth::delete_personal_token);
+    route.delete(
+        "/oauth/personal-access-tokens/{token}",
+        oauth::delete_personal_token,
+    );
 
     // 纹理原始文件
     route.get("/textures/{hash}", texture::show);

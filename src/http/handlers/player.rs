@@ -8,8 +8,8 @@ use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::models::player::Player;
-use crate::support::{api, locale, oauth, storage};
 use crate::support::oauth::Actor;
+use crate::support::{api, locale, oauth, storage};
 
 /// 单条角色的 JSON（`/api/players`、`/admin/players/list` 共用）。
 pub fn player_json(player: &Player) -> serde_json::Value {
@@ -103,12 +103,10 @@ async fn validate_player_name(
                 .await?
                 .unwrap_or(0)
         }
-        None => {
-            db::query!("SELECT COUNT(*) FROM players WHERE name = {name}")
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0)
-        }
+        None => db::query!("SELECT COUNT(*) FROM players WHERE name = {name}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0),
     };
     if taken > 0 {
         return Ok(Some(api::failure(
@@ -214,19 +212,15 @@ pub async fn rename(
     let body: RenamePlayerInput = request.parse()?;
     let new_name = body.name.trim().to_string();
 
-    if let Some(response) =
-        validate_player_name(&locale_code, &new_name, Some(player.pid)).await?
-    {
+    if let Some(response) = validate_player_name(&locale_code, &new_name, Some(player.pid)).await? {
         return Ok(response);
     }
 
     let pid = player.pid;
     let now = storage::now_datetime();
-    db::query!(
-        "UPDATE players SET name = {new_name}, last_modified = {now} WHERE pid = {pid}"
-    )
-    .update()
-    .await?;
+    db::query!("UPDATE players SET name = {new_name}, last_modified = {now} WHERE pid = {pid}")
+        .update()
+        .await?;
 
     let mut params = Map::new();
     params.insert("old".into(), json!(player.name));
@@ -260,7 +254,10 @@ pub async fn set_textures(
             continue;
         }
 
-        if crate::models::texture::Texture::find_by_id(tid).await?.is_none() {
+        if crate::models::texture::Texture::find_by_id(tid)
+            .await?
+            .is_none()
+        {
             return Ok(api::failure(
                 i18n::translate(&locale_code, "skinlib.non-existent", None),
                 1,
@@ -289,7 +286,9 @@ pub async fn set_textures(
 
     let mut params = Map::new();
     params.insert("name".into(), json!(player.name));
-    let updated = Player::find_by_id(player.pid).await?.expect("player exists");
+    let updated = Player::find_by_id(player.pid)
+        .await?
+        .expect("player exists");
 
     Ok(api::success(
         i18n::translate(&locale_code, "user.player.set.success", Some(&params)),
@@ -325,7 +324,9 @@ pub async fn clear_textures(
 
     let mut params = Map::new();
     params.insert("name".into(), json!(player.name));
-    let updated = Player::find_by_id(player.pid).await?.expect("player exists");
+    let updated = Player::find_by_id(player.pid)
+        .await?
+        .expect("player exists");
 
     Ok(api::success(
         i18n::translate(&locale_code, "user.player.clear.success", Some(&params)),

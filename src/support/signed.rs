@@ -56,7 +56,11 @@ pub fn signed_path(
         if !query.is_empty() {
             query.push('&');
         }
-        query.push_str(&format!("{}={}", percent_encode(name), percent_encode(value)));
+        query.push_str(&format!(
+            "{}={}",
+            percent_encode(name),
+            percent_encode(value)
+        ));
     }
     if let Some(seconds) = expires_in {
         if !query.is_empty() {
@@ -145,6 +149,9 @@ mod tests {
         // 固定输入 → 固定输出，避免签名算法被无意改动。
         let digest = hmac_hex(b"secret", "/auth/reset/1?uid=1&expires=10");
         assert_eq!(digest.len(), 64);
-        assert_eq!(digest, hmac_hex(b"secret", "/auth/reset/1?uid=1&expires=10"));
+        assert_eq!(
+            digest,
+            hmac_hex(b"secret", "/auth/reset/1?uid=1&expires=10")
+        );
     }
 }

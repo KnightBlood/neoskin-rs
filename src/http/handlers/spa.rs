@@ -35,9 +35,11 @@ pub async fn bootstrap_payload(request: &Request, mode: &str) -> laravel::Result
     payload.insert("localeFallback".into(), json!("en"));
     payload.insert(
         "siteName".into(),
-        json!(options::localized(&locale_code, "site_name")
-            .await
-            .unwrap_or_else(|_| "NeoSkin".to_string())),
+        json!(
+            options::localized(&locale_code, "site_name")
+                .await
+                .unwrap_or_else(|_| "NeoSkin".to_string())
+        ),
     );
     payload.insert("version".into(), json!(options::value("version").await?));
     payload.insert("basePath".into(), json!(format!("/app-next/{mode}/")));
@@ -111,7 +113,8 @@ async fn serve_shell(request: &Request, mode: &str, relative: &str) -> laravel::
     };
 
     // 目录穿越：先规范化再确认仍在 base 之内。
-    if let (Ok(canonical_base), Ok(canonical)) = (base.canonicalize(), base.join(relative).canonicalize())
+    if let (Ok(canonical_base), Ok(canonical)) =
+        (base.canonicalize(), base.join(relative).canonicalize())
         && canonical.starts_with(&canonical_base)
         && canonical.is_file()
     {
@@ -138,7 +141,11 @@ async fn serve_shell(request: &Request, mode: &str, relative: &str) -> laravel::
     // 其余路径交给前端的 history 路由：回落到 index.html。
     let index = base.join("index.html");
     if !index.is_file() {
-        return Ok("app-next 前端产物缺失：请先构建前端并同步到 public/app-next".to_string().with_status(404));
+        return Ok(
+            "app-next 前端产物缺失：请先构建前端并同步到 public/app-next"
+                .to_string()
+                .with_status(404),
+        );
     }
 
     render_shell(request, mode, &index).await

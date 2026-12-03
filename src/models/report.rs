@@ -36,13 +36,13 @@ impl Report {
 
     /// 同一用户对同一材质的举报是否已存在（PHP 的重复举报拦截）。
     pub async fn exists(reporter: i64, tid: i64) -> laravel::Result<bool> {
-        Ok(db::query!(
-            "SELECT COUNT(*) FROM reports WHERE reporter = {reporter} AND tid = {tid}"
+        Ok(
+            db::query!("SELECT COUNT(*) FROM reports WHERE reporter = {reporter} AND tid = {tid}")
+                .scalar::<i64>()
+                .await?
+                .unwrap_or(0)
+                > 0,
         )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0)
-            > 0)
     }
 
     pub async fn create(
@@ -73,10 +73,12 @@ impl Report {
     }
 
     pub async fn count_of_reporter(reporter: i64) -> laravel::Result<i64> {
-        Ok(db::query!("SELECT COUNT(*) FROM reports WHERE reporter = {reporter}")
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0))
+        Ok(
+            db::query!("SELECT COUNT(*) FROM reports WHERE reporter = {reporter}")
+                .scalar::<i64>()
+                .await?
+                .unwrap_or(0),
+        )
     }
 
     /// `GET /api/user/reports` 的一页（新的在前）。
@@ -160,12 +162,14 @@ impl ManagedRow {
                 "type": self.texture_type.clone().unwrap_or_default(),
             })
         });
-        let uploader = self.uploader_nickname.as_ref().map(|nickname| {
-            serde_json::json!({ "uid": self.uploader, "nickname": nickname })
-        });
-        let informer = self.reporter_nickname.as_ref().map(|nickname| {
-            serde_json::json!({ "uid": self.reporter, "nickname": nickname })
-        });
+        let uploader = self
+            .uploader_nickname
+            .as_ref()
+            .map(|nickname| serde_json::json!({ "uid": self.uploader, "nickname": nickname }));
+        let informer = self
+            .reporter_nickname
+            .as_ref()
+            .map(|nickname| serde_json::json!({ "uid": self.reporter, "nickname": nickname }));
 
         serde_json::json!({
             "id": self.id,
