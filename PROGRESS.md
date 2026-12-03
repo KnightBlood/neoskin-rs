@@ -433,3 +433,24 @@
 - 修复共享管理端 SPA 状态页只显示 Go 端数据的问题；四端共享 `spa.sqlite` 联调时
   `/app-next/admin/status` 正确展示 Rust 版本、运行时与数据库信息。
 - 验证：`cargo build --bin neoskin_rs` 通过；四端 HTTP 联调通过。
+
+### 2026-12-04（管理端全量收尾：公告 / i18n / 插件 / 更新 / 安装向导）
+
+- 公告与站内信：`support::communication`（块编辑器渲染 + Markdown 导入）、
+  `models::communication`、`http::handlers::admin_communications`（8 条路由），
+  已发布内容受众冻结、`both` 类型与公告反向关联。
+- 翻译：`models::language_line`（`group`/`key` 为 MySQL 保留字，走查询构造器）、
+  `http::handlers::admin_i18n`（5 条路由）。新增 `http::middleware::translations`：
+  每请求把 `language_lines` 读成任务局部的 `i18n::Overrides`，`translate()` 与
+  `/lang/*.js` 优先命中覆盖项（等价 PHP `Spatie\TranslationLoader`）。
+- 插件：`support::plugin`（目录扫描 / 启停存 `plugins_enabled` / README / 依赖与冲突检查 /
+  zip 解压 / 远程安装 / 市场源）、`support::semver`（`^ ~ >= <= > < = * ||` 子集）、
+  `http::handlers::admin_plugins`（10 条路由，上传与 wget 限超管，`config/{name}` 固定 404）。
+- 在线更新：`support::update`（运行包校验与暂存、安装覆盖、补丁直装）、
+  `http::handlers::admin_update`（页面壳、`/api/admin/update/info`、download/upload/install，限超管）。
+- 安装向导与开发工具：`http::handlers::setup`（4 步，`storage/install.lock` 加锁）、
+  `http::handlers::ignition`（`/_ignition/*` 三条，仅 `APP_DEBUG` + local/development）。
+- 与 PHP 的已知差异：Rust 端不执行 PHP 插件本体（只做目录与清单管理）；
+  更新包不校验 PHP 专属结构（`artisan`/Twig）；`/setup/finish` 不建表，需先跑 `migrate`；
+  `/setup/database` 写入 `.env` 后需重启进程生效。
+- 验证：`cargo test` 74 单元 + 67 集成全绿，`cargo clippy --all-targets` 0 警告。
