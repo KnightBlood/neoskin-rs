@@ -57,4 +57,30 @@ impl Player {
                 .unwrap_or(0),
         )
     }
+
+    /// 管理端列表的总条数（`q` 为空时是全部角色）。
+    pub async fn count_search(keyword: &str, pattern: &str) -> laravel::Result<i64> {
+        Ok(db::query!(
+            "SELECT COUNT(*) FROM players WHERE ({keyword} = '' OR name LIKE {pattern})"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0))
+    }
+
+    /// 管理端列表的一页（新的在前）。
+    pub async fn page_search(
+        keyword: &str,
+        pattern: &str,
+        limit: i64,
+        offset: i64,
+    ) -> laravel::Result<Vec<Self>> {
+        db::query!(
+            "SELECT pid, uid, name, tid_skin, tid_cape, last_modified FROM players \
+             WHERE ({keyword} = '' OR name LIKE {pattern}) \
+             ORDER BY pid DESC LIMIT {limit} OFFSET {offset}"
+        )
+        .select_as()
+        .await
+    }
 }

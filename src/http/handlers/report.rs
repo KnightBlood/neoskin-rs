@@ -34,15 +34,6 @@ fn as_int(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
 }
 
-/// 关键字与其 `LIKE` 模式（PHP 搜索 DSL 未移植，这里只做子串匹配）。
-fn keyword(request: &Request) -> (String, String) {
-    let text = query::param(request, "q").unwrap_or_default();
-    let text = text.trim().to_string();
-    let pattern = format!("%{text}%");
-
-    (text, pattern)
-}
-
 /// 调整用户积分（`delta` 可为负）。
 async fn add_score(uid: i64, delta: i64) -> laravel::Result<()> {
     if delta == 0 {
@@ -158,7 +149,7 @@ pub async fn track(request: Request) -> laravel::Result<Response> {
 /// 管理端分页主体，`review` 之外的两个入口共用。
 async fn manage(request: &Request) -> laravel::Result<Response> {
     let page = query::page(request, 1);
-    let (text, pattern) = keyword(request);
+    let (text, pattern) = query::keyword(request);
     let total = Report::count_managed(&text, &pattern).await?;
     let rows = Report::page_managed(
         &text,

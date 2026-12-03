@@ -2347,3 +2347,428 @@ async fn admin_option_pages_save_form_posts(app: Application) {
         .await
         .assert_json_path("cdn_address", json!("https://cdn.example.com"));
 }
+
+// ---------------------------------------------------------------------------
+// 管理端：用户、角色与衣柜
+// ---------------------------------------------------------------------------
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_users_list_and_updates(app: Application) {
+    let (uid, _) = seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 列表：未登录 401、普通用户 403。
+    app.get("/admin/users/list").await.assert_unauthorized();
+    app.get("/admin/users/list")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let response = app
+        .get("/admin/users/list")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(2));
+    response.assert_json_path("per_page", json!(10));
+    // 新的在前：管理员 uid 更大。
+    response.assert_json_path("data.0.email", json!("admin@example.com"));
+    response.assert_json_path("data.0.is_dark_mode", json!(false));
+    response.assert_json_path("data.0.verified", json!(true));
+
+    // 关键字只匹配邮箱/昵称。
+    app.get("/admin/users/list?q=steve")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(1));
+    app.get("/admin/users/list?q=nobody")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(0));
+
+    // 昵称 / 邮箱 / 积分 / 密码 / 验证状态。
+    app.put(format!("/admin/users/{uid}/nickname"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "nickname": "史蒂夫" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    app.put(format!("/admin/users/{uid}/email"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "email": "admin@example.com" }))
+        .await
+        .assert_status(422);
+
+    app.put(format!("/admin/users/{uid}/email"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "email": "steve2@example.com" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    app.put(format!("/admin/users/{uid}/score"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "score": 66 }))
+        .await
+        .assert_ok();
+    assert_eq!(score_of(uid).await, 66);
+
+    app.put(format!("/admin/users/{uid}/password"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "password": "short" }))
+        .await
+        .assert_status(422);
+
+    app.put(format!("/admin/users/{uid}/verification"))
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("code", json!(0));
+    let verified = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query")
+        .expect("user")
+        .verified;
+    assert!(!verified);
+
+    let updated = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(updated.nickname, "史蒂夫");
+    assert_eq!(updated.email, "steve2@example.com");
+
+    // 删除。
+    app.delete(format!("/admin/users/{uid}"))
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+    assert!(
+        neoskin_rs::models::user::User::find_by_id(uid)
+            .await
+            .expect("query")
+            .is_none()
+    );
+
+    // 目标不存在 → 404。
+    app.put(format!("/admin/users/{uid}/nickname"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "nickname": "x" }))
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_users_permission_rules(app: Application) {
+    let (uid, _) = seed_player().await;
+    let admin_uid = seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 超级管理员可以把普通用户提为管理员。
+    app.put(format!("/admin/users/{uid}/permission"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "permission": 1 }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    // 非法取值 → 422。
+    app.put(format!("/admin/users/{uid}/permission"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "permission": 9 }))
+        .await
+        .assert_status(422);
+
+    // 不能改自己的权限。
+    app.put(format!("/admin/users/{admin_uid}/permission"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "permission": 0 }))
+        .await
+        .assert_status(403);
+
+    // 封禁。
+    app.put(format!("/admin/users/{uid}/permission"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "permission": -1 }))
+        .await
+        .assert_ok();
+    let banned = neoskin_rs::models::user::User::find_by_id(uid)
+        .await
+        .expect("query")
+        .expect("user");
+    assert!(banned.is_banned());
+
+    // 普通管理员（permission = 1）不能授予管理员权限。
+    let junior = seed_admin_with("junior@example.com", 1).await;
+    let junior_login = login_as(&app, "junior@example.com").await;
+    app.put(format!("/admin/users/{uid}/permission"))
+        .with_cookies_from(&junior_login)
+        .json(json!({ "permission": 1 }))
+        .await
+        .assert_status(403);
+
+    // 普通管理员也动不了超级管理员。
+    app.put(format!("/admin/users/{admin_uid}/nickname"))
+        .with_cookies_from(&junior_login)
+        .json(json!({ "nickname": "x" }))
+        .await
+        .assert_status(403);
+    assert!(junior > 0);
+}
+
+/// 造一个指定权限的用户。
+async fn seed_admin_with(email: &str, permission: i64) -> i64 {
+    let password = hash_password("password", Some(4)).expect("hash");
+    let now = "2026-12-01 08:00:00";
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ({email}, 'Junior', 1000, 0, {password}, '127.0.0.1', 0, {permission}, \
+         {now}, {now}, 1, '')"
+    )
+    .insert()
+    .await
+    .expect("insert user");
+
+    neoskin_rs::models::user::User::find_by_email(email)
+        .await
+        .expect("query")
+        .expect("user")
+        .uid
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_players_management(app: Application) {
+    let (uid, tid) = seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    app.get("/admin/players/list").await.assert_unauthorized();
+    app.get("/admin/players/list")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let response = app
+        .get("/admin/players/list")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(1));
+    response.assert_json_path("data.0.name", json!("Steve"));
+    response.assert_json_path("data.0.tid_skin", json!(1));
+    response.assert_json_path("data.0.tid_cape", json!(0));
+
+    // 关键字。
+    app.get("/admin/players/list?q=ste")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("total", json!(1));
+
+    // 改名：非法规则 → 422，重名 → 422，正常 → 0。
+    app.put("/admin/players/1/name")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "player_name": "带 空格" }))
+        .await
+        .assert_status(422);
+
+    app.put("/admin/players/1/name")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "player_name": "Alex" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+    let renamed = neoskin_rs::models::player::Player::find_by_id(1)
+        .await
+        .expect("query")
+        .expect("player");
+    assert_eq!(renamed.name, "Alex");
+
+    // 材质：不存在的 tid → code 1；tid 0 表示清空。
+    app.put("/admin/players/1/textures")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": 9999, "type": "skin" }))
+        .await
+        .assert_json_path("code", json!(1));
+    app.put("/admin/players/1/textures")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": tid, "type": "cape" }))
+        .await
+        .assert_json_path("code", json!(0));
+    app.put("/admin/players/1/textures")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": 0, "type": "cape" }))
+        .await
+        .assert_json_path("code", json!(0));
+    let patched = neoskin_rs::models::player::Player::find_by_id(1)
+        .await
+        .expect("query")
+        .expect("player");
+    assert_eq!((patched.tid_skin, patched.tid_cape), (tid, 0));
+
+    // 转让：不存在的 uid → code 1。
+    app.put("/admin/players/1/owner")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "uid": 9999 }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    app.put("/admin/players/1/owner")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "uid": uid }))
+        .await
+        .assert_ok();
+    let owned = neoskin_rs::models::player::Player::find_by_id(1)
+        .await
+        .expect("query")
+        .expect("player");
+    assert_eq!(owned.uid, uid);
+
+    // 删除。
+    app.delete("/admin/players/1")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("code", json!(0));
+    assert!(
+        neoskin_rs::models::player::Player::find_by_id(1)
+            .await
+            .expect("query")
+            .is_none()
+    );
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_closet_management(app: Application) {
+    let (uid, tid) = seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    app.get(format!("/admin/closet/{uid}"))
+        .await
+        .assert_unauthorized();
+    app.get(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let empty = app
+        .get(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .await;
+    empty.assert_ok();
+    assert_eq!(empty.json(), json!([]));
+
+    // 添加：材质不存在 → code 1；重复 → code 1。
+    app.post(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": 9999 }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    app.post(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": tid }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    let listed = app
+        .get(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .await;
+    listed.assert_json_path("0.tid", json!(tid));
+    listed.assert_json_path("0.name", json!("skin"));
+    listed.assert_json_path("0.pivot.item_name", json!("skin"));
+
+    app.post(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": tid }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    // 移除：不存在 → code 1；正常 → code 0。
+    app.delete(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": 9999 }))
+        .await
+        .assert_json_path("code", json!(1));
+    app.delete(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .json(json!({ "tid": tid }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    let cleared = app
+        .get(format!("/admin/closet/{uid}"))
+        .with_cookies_from(&admin_login)
+        .await;
+    assert_eq!(cleared.json(), json!([]));
+
+    // 用户不存在 → 404。
+    app.get("/admin/closet/9999")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_api_endpoints_enforce_scopes(app: Application) {
+    let (uid, _) = seed_player().await;
+    let admin_uid = seed_admin().await;
+
+    // 无 token → 401。
+    app.get("/api/admin/users").await.assert_unauthorized();
+
+    // 有 token 但没有 UsersManagement scope → 403。
+    let wrong = mint_token(admin_uid, r#"["User.Read"]"#, false).await;
+    app.get("/api/admin/users")
+        .token(&wrong)
+        .await
+        .assert_status(403);
+
+    let reader = mint_token(admin_uid, r#"["UsersManagement.Read"]"#, false).await;
+    app.get("/api/admin/users")
+        .token(&reader)
+        .await
+        .assert_ok()
+        .assert_json_path("total", json!(2));
+
+    // 读 scope 不能写。
+    app.put(format!("/api/admin/users/{uid}/nickname"))
+        .token(&reader)
+        .json(json!({ "nickname": "x" }))
+        .await
+        .assert_status(403);
+
+    let writer = mint_token(admin_uid, r#"["UsersManagement.ReadWrite"]"#, false).await;
+    app.put(format!("/api/admin/users/{uid}/nickname"))
+        .token(&writer)
+        .json(json!({ "nickname": "李四" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+
+    // 角色与衣柜各自的 scope。
+    let players = mint_token(admin_uid, r#"["PlayersManagement.Read"]"#, false).await;
+    app.get("/api/admin/players")
+        .token(&players)
+        .await
+        .assert_ok()
+        .assert_json_path("total", json!(1));
+
+    let closet = mint_token(admin_uid, r#"["ClosetManagement.Read"]"#, false).await;
+    app.get(format!("/api/admin/closet/{uid}"))
+        .token(&closet)
+        .await
+        .assert_ok();
+    let closet_writer = mint_token(admin_uid, r#"["ClosetManagement.ReadWrite"]"#, false).await;
+    app.post(format!("/api/admin/closet/{uid}"))
+        .token(&closet_writer)
+        .json(json!({ "tid": 1 }))
+        .await
+        .assert_json_path("code", json!(0));
+}

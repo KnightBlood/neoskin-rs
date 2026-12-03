@@ -11,7 +11,8 @@ use crate::models::player::Player;
 use crate::support::{api, locale, oauth, storage};
 use crate::support::oauth::Actor;
 
-fn player_json(player: &Player) -> serde_json::Value {
+/// 单条角色的 JSON（`/api/players`、`/admin/players/list` 共用）。
+pub fn player_json(player: &Player) -> serde_json::Value {
     json!({
         "pid": player.pid,
         "uid": player.uid,
