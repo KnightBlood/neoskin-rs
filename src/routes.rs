@@ -4,7 +4,7 @@
 
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, auth, closet, lang, player, spa, texture};
+use crate::http::handlers::{assets, auth, closet, lang, player, skinlib, spa, texture};
 
 pub fn web(route: &mut Router) {
     // 语言包：/lang/zh_CN.js → blessing.i18n = {...}
@@ -34,6 +34,20 @@ pub fn web(route: &mut Router) {
     route.post("/api/closet", closet::add);
     route.put("/api/closet/{tid}", closet::rename);
     route.delete("/api/closet/{tid}", closet::remove);
+
+    // 皮肤库：列表与材质管理
+    route.get("/skinlib", spa::page);
+    route.get("/skinlib/show/{texture}", spa::page);
+    route.get("/skinlib/upload", spa::page);
+    route.get("/skinlib/list", skinlib::list);
+    route.get("/skinlib/info/{texture}", skinlib::info);
+    route.get("/texture/{texture}", skinlib::info);
+    route.post("/texture", skinlib::upload);
+    route.post("/skinlib", skinlib::upload);
+    route.put("/texture/{texture}/name", skinlib::rename);
+    route.put("/texture/{texture}/privacy", skinlib::privacy);
+    route.put("/texture/{texture}/type", skinlib::set_type);
+    route.delete("/texture/{texture}", skinlib::delete);
 
     // 纹理原始文件
     route.get("/textures/{hash}", texture::show);

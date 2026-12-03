@@ -3,6 +3,7 @@
 //! 用 `neoskin_rs::testing` 的内存库与内存 session，不依赖外部服务。
 
 use laravel::db;
+use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 
 use neoskin_rs::support::hash::hash_password;
@@ -15,7 +16,7 @@ async fn seed_player() -> (i64, i64) {
     let now = "2026-12-01 08:00:00";
 
     // 纹理内容真的落到存储目录，图片端点才有东西可读。
-    let skin_size = neoskin_rs::testing::install_sample_skin(SKIN_HASH);
+    let skin_size = (neoskin_rs::testing::install_sample_skin(SKIN_HASH) + 1023) / 1024;
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
@@ -431,4 +432,254 @@ async fn shell_serves_hashed_assets(app: Application) {
     app.get("/app-next/site/assets/..%2F..%2F..%2Fsrc%2Fmain.rs")
         .await
         .assert_not_found();
+}
+
+// ---------------------------------------------------------------------------
+// 皮肤库（/skinlib/*、/texture/*）
+// ---------------------------------------------------------------------------
+
+/// 登录成 seed_player 造出的用户，返回登录响应（用于携带 cookies）。
+async fn login_as_steve(app: &Application) -> laravel::testing::TestResponse {
+    let response = app
+        .post("/auth/login")
+        .json(json!({ "identification": "steve@example.com", "password": "password" }))
+        .await;
+    response.assert_ok();
+    response
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn skinlib_lists_public_textures(app: Application) {
+    let (_, _tid) = seed_player().await;
+
+    let response = app.get("/skinlib/list").await;
+    response.assert_ok();
+    response.assert_json_path("total", json!(1));
+    response.assert_json_path("per_page", json!(20));
+    response.assert_json_path("data.0.name", json!("skin"));
+    response.assert_json_path("data.0.nickname", json!("Steve"));
+    response.assert_json_path("data.0.public", json!(true));
+
+    // 关键字与分类过滤。
+    app.get("/skinlib/list?keyword=skin")
+        .await
+        .assert_json_path("total", json!(1));
+    app.get("/skinlib/list?keyword=nothing")
+        .await
+        .assert_json_path("total", json!(0));
+    app.get("/skinlib/list?filter=cape")
+        .await
+        .assert_json_path("total", json!(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn private_texture_is_hidden_from_anonymous(app: Application) {
+    let (_uid, tid) = seed_player().await;
+    db::query!("UPDATE textures SET public = 0 WHERE tid = {tid}")
+        .update()
+        .await
+        .expect("make private");
+
+    // 默认 `status_code_for_private = 403`。
+    app.get("/texture/1").await.assert_status(403);
+    app.get("/skinlib/info/1").await.assert_status(403);
+    // 匿名列表里也不应出现。
+    app.get("/skinlib/list").await.assert_json_path("total", json!(0));
+
+    // 本人登录后可读。
+    let login = login_as_steve(&app).await;
+    app.get("/texture/1")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn skinlib_upload_creates_texture_and_charges_score(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+    let before = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+
+    let png = neoskin_rs::testing::sample_skin();
+    let response = app
+        .post("/texture")
+        .with_cookies_from(&login)
+        .form(json!({ "name": "my skin", "type": "steve", "public": "1" }))
+        .attach("file", Attachment::from_data(png.clone(), "skin.png"))
+        .await;
+
+    response.assert_ok();
+    response.assert_json_path("code", json!(0));
+    let tid = response.json()["data"]["tid"].as_i64().expect("tid");
+
+    let texture = neoskin_rs::models::texture::Texture::find_by_id(tid)
+        .await
+        .expect("query")
+        .expect("texture");
+    assert_eq!(texture.name, "my skin");
+    assert_eq!(texture.uploader, before.uid);
+    assert_eq!(texture.public, 1);
+    // 上传后文件真的落盘。
+    assert!(neoskin_rs::support::storage::exists(&texture.hash));
+
+    // 公开材质 `score_per_storage` 默认值是 `true`（PHP 遗留），按 0 解析 → 不扣分。
+    let after = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(after.score, before.score);
+
+    // 同内容再传一次 → code 2（重复）。
+    let duplicate = app
+        .post("/texture")
+        .with_cookies_from(&login)
+        .form(json!({ "name": "again", "type": "steve", "public": "1" }))
+        .attach("file", Attachment::from_data(png, "skin.png"))
+        .await;
+    duplicate.assert_json_path("code", json!(2));
+    duplicate.assert_json_path("data.tid", json!(tid));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn skinlib_upload_rejects_bad_payload(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    // 缺文件 → 422。
+    let response = app
+        .post("/texture")
+        .with_cookies_from(&login)
+        .form(json!({ "name": "no file", "type": "steve", "public": "1" }))
+        .await;
+    response.assert_status(422);
+
+    // 类型非法 → 422。
+    let png = neoskin_rs::testing::sample_skin();
+    let response = app
+        .post("/texture")
+        .with_cookies_from(&login)
+        .form(json!({ "name": "bad type", "type": "nope", "public": "1" }))
+        .attach("file", Attachment::from_data(png.clone(), "skin.png"))
+        .await;
+    response.assert_status(422);
+
+    // 尺寸不是 64×32 的整数倍 → code 1。
+    let tiny = Attachment::from_data(neoskin_rs::testing::tiny_png(), "tiny.png");
+    let response = app
+        .post("/texture")
+        .with_cookies_from(&login)
+        .form(json!({ "name": "tiny", "type": "steve", "public": "1" }))
+        .attach("file", tiny)
+        .await;
+    response.assert_json_path("code", json!(1));
+
+    // 匿名上传 → 401。
+    app.post("/texture")
+        .form(json!({ "name": "anon", "type": "steve", "public": "1" }))
+        .attach("file", Attachment::from_data(png, "skin.png"))
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn texture_management_requires_ownership(app: Application) {
+    let (_uid, tid) = seed_player().await;
+
+    // 另一个用户：rename 应 403。
+    let other = hash_password("password", Some(4)).expect("hash");
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ('other@example.com', 'Other', 10, 0, {other}, '10.0.0.2', 0, 0, \
+                 '2026-12-01 08:00:00', '2026-12-01 08:00:00', 1, '')"
+    )
+    .insert()
+    .await
+    .expect("insert other");
+
+    let login = app
+        .post("/auth/login")
+        .json(json!({ "identification": "other@example.com", "password": "password" }))
+        .await;
+    login.assert_ok();
+
+    let response = app
+        .put("/texture/1/name")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "steal" }))
+        .await;
+    response.assert_status(403);
+    response.assert_json_path("code", json!(1));
+
+    let _ = tid;
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn texture_rename_type_privacy_and_delete(app: Application) {
+    let (_uid, tid) = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    // 改名
+    let response = app
+        .put("/texture/1/name")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "renamed" }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("message", json!("材质名称已被成功设置为 renamed"));
+
+    // 改模型
+    let response = app
+        .put("/texture/1/type")
+        .with_cookies_from(&login)
+        .json(json!({ "type": "alex" }))
+        .await;
+    response.assert_json_path("code", json!(0));
+
+    // 公开 → 私有：按 size × 10 扣分。
+    let before = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    let texture = neoskin_rs::models::texture::Texture::find_by_id(tid)
+        .await
+        .expect("query")
+        .expect("texture");
+
+    let response = app
+        .put("/texture/1/privacy")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await;
+    response.assert_json_path("code", json!(0));
+
+    let after = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(after.score, before.score - texture.size * 10);
+
+    let updated = neoskin_rs::models::texture::Texture::find_by_id(tid)
+        .await
+        .expect("query")
+        .expect("texture");
+    assert_eq!(updated.public, 0);
+    assert_eq!(updated.name, "renamed");
+    assert_eq!(updated.texture_type, "alex");
+
+    // 删除
+    app.delete("/texture/1")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("code", json!(0));
+    assert!(
+        neoskin_rs::models::texture::Texture::find_by_id(tid)
+            .await
+            .expect("query")
+            .is_none()
+    );
+    assert!(!neoskin_rs::support::storage::exists(&texture.hash));
 }

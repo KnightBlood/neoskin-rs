@@ -80,6 +80,11 @@ pub async fn shell(Params(mode): Params<String>, request: Request) -> laravel::R
     serve_shell(&request, &mode, "index.html").await
 }
 
+/// 站内页面（`/skinlib`、`/user/profile`…）：交给前端 history 路由。
+pub async fn page(request: Request) -> laravel::Result<Response> {
+    serve_shell(&request, "site", "index.html").await
+}
+
 /// `GET /app-next/{mode}/{*path}`：产物文件，找不到具体文件时回落到入口页。
 pub async fn shell_path(
     Params((mode, relative)): Params<(String, String)>,

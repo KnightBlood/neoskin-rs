@@ -5,5 +5,6 @@ pub mod auth;
 pub mod closet;
 pub mod lang;
 pub mod player;
+pub mod skinlib;
 pub mod spa;
 pub mod texture;
