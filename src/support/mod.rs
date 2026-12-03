@@ -7,6 +7,7 @@ pub mod hash;
 pub mod i18n;
 pub mod locale;
 pub mod login_fails;
+pub mod markdown;
 pub mod oauth;
 pub mod options;
 pub mod paths;

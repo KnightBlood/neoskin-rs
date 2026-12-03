@@ -40,6 +40,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
 thiserror = "2"
 tracing = "0.1"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 [profile.dev]
 debug = "line-tables-only"
 

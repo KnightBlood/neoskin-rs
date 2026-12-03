@@ -42,6 +42,36 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
+/// 随机字节的小写十六进制（`bin2hex(random_bytes($bytes))`）。
+pub fn random_hex(bytes: usize) -> String {
+    use rsa::rand_core::{OsRng, RngCore};
+
+    let mut buffer = vec![0u8; bytes];
+    OsRng.fill_bytes(&mut buffer);
+
+    hex::encode(buffer)
+}
+
+/// 随机 UUID v4（Laravel 通知表的主键形态）。
+pub fn random_uuid() -> String {
+    use rsa::rand_core::{OsRng, RngCore};
+
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    // 版本 4 与 RFC 4122 变体位。
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    format!(
+        "{}-{}-{}-{}-{}",
+        hex::encode(&bytes[0..4]),
+        hex::encode(&bytes[4..6]),
+        hex::encode(&bytes[6..8]),
+        hex::encode(&bytes[8..10]),
+        hex::encode(&bytes[10..16])
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

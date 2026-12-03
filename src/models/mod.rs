@@ -6,6 +6,7 @@
 //! 让 ORM 按约定推导表名/列名反而容易在方言之间产生偏差。
 
 pub mod closet;
+pub mod notification;
 pub mod option;
 pub mod player;
 pub mod report;
