@@ -85,6 +85,11 @@ pub async fn page(request: Request) -> laravel::Result<Response> {
     serve_shell(&request, "site", "index.html").await
 }
 
+/// 管理端页面（`/admin`、`/admin/options`…）：交给管理端 SPA 的 history 路由。
+pub async fn admin_page(request: Request) -> laravel::Result<Response> {
+    serve_shell(&request, "admin", "index.html").await
+}
+
 /// `GET /app-next/{mode}/{*path}`：产物文件，找不到具体文件时回落到入口页。
 pub async fn shell_path(
     Params((mode, relative)): Params<(String, String)>,

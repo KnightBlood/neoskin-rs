@@ -5,8 +5,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    assets, auth, closet, home, lang, notification, oauth, player, report, skinlib, spa, texture,
-    user,
+    admin, assets, auth, closet, home, lang, notification, oauth, player, report, skinlib, spa,
+    texture, user,
 };
 
 pub fn web(route: &mut Router) {
@@ -102,7 +102,7 @@ pub fn web(route: &mut Router) {
     // 举报
     route.post("/skinlib/report", report::submit);
     route.get("/api/user/reports", report::track);
-    route.get("/admin/reports", spa::page);
+    route.get("/admin/reports", admin::page_shell);
     route.get("/admin/reports/list", report::manage_web);
     route.put("/admin/reports/{report}", report::review_web);
     route.get("/api/admin/reports", report::manage_api);
@@ -115,6 +115,27 @@ pub fn web(route: &mut Router) {
     route.post("/api/user/notifications/{id}", notification::read);
     route.post("/admin/notifications/send", notification::send);
     route.post("/api/admin/notifications", notification::send_api);
+
+    // 管理端：仪表盘、图表、状态与选项组
+    route.get("/admin", admin::page_shell);
+    route.get("/admin/chart", admin::chart);
+    route.get("/admin/status", admin::status);
+    route.get("/api/admin/dashboard", admin::dashboard);
+    // PHP 是 `Route::any`：GET 出页面，写方法按组保存。
+    route.get("/admin/options", admin::options_web);
+    route.post("/admin/options", admin::options_save);
+    route.put("/admin/options", admin::options_save);
+    route.get("/admin/customize", admin::customize_web);
+    route.post("/admin/customize", admin::customize_save);
+    route.put("/admin/customize", admin::customize_save);
+    route.get("/admin/score", admin::score_web);
+    route.post("/admin/score", admin::score_save);
+    route.put("/admin/score", admin::score_save);
+    route.get("/admin/resource", admin::resource_web);
+    route.post("/admin/resource", admin::resource_save);
+    route.put("/admin/resource", admin::resource_save);
+    route.get("/api/admin/options/{group}", admin::options_api_show);
+    route.put("/api/admin/options/{group}", admin::options_api_save);
 
     // OAuth2（Passport 13 的 JSON API）
     route.get("/oauth/scopes", oauth::scopes);
