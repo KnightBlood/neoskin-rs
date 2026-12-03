@@ -683,3 +683,157 @@ async fn texture_rename_type_privacy_and_delete(app: Application) {
     );
     assert!(!neoskin_rs::support::storage::exists(&texture.hash));
 }
+
+// ---------------------------------------------------------------------------
+// 用户中心（/user/*）
+// ---------------------------------------------------------------------------
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn user_profile_requires_login_and_returns_fields(app: Application) {
+    app.get("/user/profile/data").await.assert_unauthorized();
+
+    let (uid, _) = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    let response = app.get("/user/profile/data").with_cookies_from(&login).await;
+    response.assert_ok();
+    response.assert_json_path("uid", json!(uid));
+    response.assert_json_path("email", json!("steve@example.com"));
+    response.assert_json_path("nickname", json!("Steve"));
+    response.assert_json_path("score", json!(1000));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn user_can_change_nickname(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    let response = app
+        .post("/user/profile")
+        .with_cookies_from(&login)
+        .json(json!({ "action": "nickname", "new_nickname": "  Alex  " }))
+        .await;
+    response.assert_ok();
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("message", json!("昵称已成功设置为 Alex"));
+
+    let user = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(user.nickname, "Alex");
+
+    // 空昵称 → 422。
+    app.post("/user/profile")
+        .with_cookies_from(&login)
+        .json(json!({ "action": "nickname", "new_nickname": "   " }))
+        .await
+        .assert_status(422);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn user_password_change_requires_current_password(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    // 当前密码错 → code 1，会话保留。
+    let response = app
+        .post("/user/profile")
+        .with_cookies_from(&login)
+        .json(json!({
+            "action": "password",
+            "current_password": "wrong-password",
+            "new_password": "new-secret-123",
+        }))
+        .await;
+    response.assert_json_path("code", json!(1));
+
+    // 正确密码 → code 0，随后会话失效。
+    let response = app
+        .post("/user/profile")
+        .with_cookies_from(&login)
+        .json(json!({
+            "action": "password",
+            "current_password": "password",
+            "new_password": "new-secret-123",
+        }))
+        .await;
+    response.assert_json_path("code", json!(0));
+
+    let user = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert!(neoskin_rs::support::hash::verify_password(
+        &user.password,
+        "new-secret-123"
+    ));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn user_avatar_and_dark_mode(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    // 非披风、公开 → 成功。
+    app.post("/user/profile/avatar")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1 }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    // 披风 → 拒绝。
+    db::query!("UPDATE textures SET type = 'cape' WHERE tid = 1")
+        .update()
+        .await
+        .expect("set cape");
+    app.post("/user/profile/avatar")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1 }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    // 暗色模式切换 → 204。
+    app.put("/user/dark-mode")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await
+        .assert_status(204);
+    let user = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert!(user.is_dark_mode);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn user_score_info_and_sign(app: Application) {
+    let _ = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    let response = app
+        .get("/user/score-info")
+        .with_cookies_from(&login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("user.score", json!(1000));
+    response.assert_json_path("usage.players", json!(1));
+    response.assert_json_path("signGapTime", json!(24));
+
+    // 首次签到：加分。
+    let response = app
+        .post("/user/sign")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await;
+    response.assert_json_path("code", json!(0));
+    let after_first = response.json()["data"]["score"].as_i64().expect("score");
+    assert!(after_first >= 1010 && after_first <= 1100, "score={after_first}");
+
+    // 立刻再签：code 1。
+    app.post("/user/sign")
+        .with_cookies_from(&login)
+        .json(json!({}))
+        .await
+        .assert_json_path("code", json!(1));
+}

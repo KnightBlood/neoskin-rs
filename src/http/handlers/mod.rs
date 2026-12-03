@@ -8,3 +8,4 @@ pub mod player;
 pub mod skinlib;
 pub mod spa;
 pub mod texture;
+pub mod user;

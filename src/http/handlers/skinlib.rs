@@ -580,7 +580,7 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
 
     let uploader = user.uid;
     let upload_at = crate::support::storage::now_datetime();
-    let tid = laravel::db::query!(
+    laravel::db::query!(
         "INSERT INTO textures (name, type, hash, size, uploader, public, upload_at, likes) \
          VALUES ({name}, {texture_type}, {digest}, {file_size}, {uploader}, {public_flag}, \
                  {upload_at}, 1)"
