@@ -155,6 +155,16 @@ pub fn translate(
     }
 }
 
+/// 带若干字符串参数的翻译（省掉调用点自己拼 `Map`）。
+pub fn translate_params(locale: &str, key: &str, params: &[(&str, String)]) -> String {
+    let mut map = serde_json::Map::new();
+    for (name, value) in params {
+        map.insert((*name).to_string(), Value::String(value.clone()));
+    }
+
+    translate(locale, key, Some(&map))
+}
+
 
 /// 生成 `/lang/<locale>.js` 的 JSON 主体（不转义 HTML）。
 pub fn front_end_json(locale: &str) -> String {
