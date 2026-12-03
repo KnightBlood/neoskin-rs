@@ -5,8 +5,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, assets, auth, closet, home, lang, notification, oauth, player, report, skinlib, spa,
-    texture, user,
+    admin, admin_players, admin_users, assets, auth, closet, home, lang, notification, oauth,
+    player, report, skinlib, spa, texture, user,
 };
 
 pub fn web(route: &mut Router) {
@@ -136,6 +136,46 @@ pub fn web(route: &mut Router) {
     route.put("/admin/resource", admin::resource_save);
     route.get("/api/admin/options/{group}", admin::options_api_show);
     route.put("/api/admin/options/{group}", admin::options_api_save);
+
+    // 管理端：用户管理（两条入口，写动作一一对应）
+    route.get("/admin/users", admin::page_shell);
+    route.get("/admin/users/list", admin_users::list_web);
+    route.get("/api/admin/users", admin_users::list_api);
+    route.put("/admin/users/{user}/email", admin_users::email_web);
+    route.put("/admin/users/{user}/nickname", admin_users::nickname_web);
+    route.put("/admin/users/{user}/password", admin_users::password_web);
+    route.put("/admin/users/{user}/score", admin_users::score_web);
+    route.put("/admin/users/{user}/permission", admin_users::permission_web);
+    route.put("/admin/users/{user}/verification", admin_users::verification_web);
+    route.delete("/admin/users/{user}", admin_users::delete_web);
+    route.put("/api/admin/users/{user}/email", admin_users::email_api);
+    route.put("/api/admin/users/{user}/nickname", admin_users::nickname_api);
+    route.put("/api/admin/users/{user}/password", admin_users::password_api);
+    route.put("/api/admin/users/{user}/score", admin_users::score_api);
+    route.put("/api/admin/users/{user}/permission", admin_users::permission_api);
+    route.put("/api/admin/users/{user}/verification", admin_users::verification_api);
+    route.delete("/api/admin/users/{user}", admin_users::delete_api);
+
+    // 管理端：角色管理
+    route.get("/admin/players", admin::page_shell);
+    route.get("/admin/players/list", admin_players::list_web);
+    route.get("/api/admin/players", admin_players::list_api);
+    route.put("/admin/players/{player}/name", admin_players::name_web);
+    route.put("/admin/players/{player}/owner", admin_players::owner_web);
+    route.put("/admin/players/{player}/textures", admin_players::texture_web);
+    route.delete("/admin/players/{player}", admin_players::delete_web);
+    route.put("/api/admin/players/{player}/name", admin_players::name_api);
+    route.put("/api/admin/players/{player}/owner", admin_players::owner_api);
+    route.put("/api/admin/players/{player}/textures", admin_players::texture_api);
+    route.delete("/api/admin/players/{player}", admin_players::delete_api);
+
+    // 管理端：衣柜管理
+    route.get("/admin/closet/{user}", admin_players::closet_web);
+    route.post("/admin/closet/{user}", admin_players::closet_add_web);
+    route.delete("/admin/closet/{user}", admin_players::closet_remove_web);
+    route.get("/api/admin/closet/{user}", admin_players::closet_api);
+    route.post("/api/admin/closet/{user}", admin_players::closet_add_api);
+    route.delete("/api/admin/closet/{user}", admin_players::closet_remove_api);
 
     // OAuth2（Passport 13 的 JSON API）
     route.get("/oauth/scopes", oauth::scopes);

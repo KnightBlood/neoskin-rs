@@ -24,10 +24,14 @@ pub struct User {
     pub remember_token: Option<String>,
 }
 
-/// PHP `User::PERMISSION_ADMIN`。
-pub const PERMISSION_ADMIN: i64 = 2;
-/// PHP `User::PERMISSION_BANNED`。
+/// PHP `User::BANNED`。
 pub const PERMISSION_BANNED: i64 = -1;
+/// PHP `User::NORMAL`。
+pub const PERMISSION_NORMAL: i64 = 0;
+/// PHP `User::ADMIN`。
+pub const PERMISSION_ADMIN: i64 = 1;
+/// PHP `User::SUPER_ADMIN`。
+pub const PERMISSION_SUPER_ADMIN: i64 = 2;
 
 impl User {
     pub async fn find_by_id(uid: i64) -> laravel::Result<Option<Self>> {
@@ -57,9 +61,14 @@ impl User {
             .unwrap_or(0))
     }
 
-    /// PHP `User::isAdmin()`。
+    /// PHP `User::isAdmin()`：`permission >= ADMIN`（普通管理员 `1`、超级管理员 `2`）。
     pub fn is_admin(&self) -> bool {
-        self.permission == PERMISSION_ADMIN
+        self.permission >= PERMISSION_ADMIN
+    }
+
+    /// PHP `User::isSuperAdmin()`。
+    pub fn is_super_admin(&self) -> bool {
+        self.permission >= PERMISSION_SUPER_ADMIN
     }
 
     /// PHP `User::isBanned()`。
@@ -75,5 +84,34 @@ impl User {
     /// 该用户是否有权管理某个角色（PHP `Player::canBeManagedBy`）。
     pub fn owns_player(&self, player_uid: i64) -> bool {
         self.is_admin() || self.uid == player_uid
+    }
+
+    /// 管理端列表的总条数（`q` 为空时是全部用户）。
+    pub async fn count_search(keyword: &str, pattern: &str) -> laravel::Result<i64> {
+        Ok(db::query!(
+            "SELECT COUNT(*) FROM users \
+             WHERE ({keyword} = '' OR email LIKE {pattern} OR nickname LIKE {pattern})"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0))
+    }
+
+    /// 管理端列表的一页（新的在前，与 PHP `paginate(10)` 的顺序一致）。
+    pub async fn page_search(
+        keyword: &str,
+        pattern: &str,
+        limit: i64,
+        offset: i64,
+    ) -> laravel::Result<Vec<Self>> {
+        db::query!(
+            "SELECT uid, email, nickname, locale, score, avatar, password, ip, is_dark_mode, \
+             permission, last_sign_at, register_at, verified, verification_token, remember_token \
+             FROM users \
+             WHERE ({keyword} = '' OR email LIKE {pattern} OR nickname LIKE {pattern}) \
+             ORDER BY uid DESC LIMIT {limit} OFFSET {offset}"
+        )
+        .select_as()
+        .await
     }
 }

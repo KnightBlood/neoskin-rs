@@ -50,8 +50,19 @@ pub fn size(request: &Request, key: &str, fallback: u32) -> u32 {
         .clamp(1, 2048)
 }
 
-pub fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
+/// 管理端列表的 `q`：返回 `(关键字, LIKE 模式)`。
+///
+/// PHP 的搜索 DSL（`SearchString`：`email=xx`、`nickname~xx` 之类）未移植，
+/// 四端统一退化成子串匹配；`WHERE ({keyword} = '' OR ... LIKE {pattern})`
+/// 的写法让「关键字为空」也能走同一条 SQL。
+pub fn keyword(request: &Request) -> (String, String) {
+    let text = param(request, "q").unwrap_or_default().trim().to_string();
+    let pattern = format!("%{text}%");
+
+    (text, pattern)
+}
+
+pub fn percent_decode(value: &str) -> String {    let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
 
