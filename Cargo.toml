@@ -22,8 +22,19 @@ laravel-rust = { version = "0.1", features = [
 ] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
+# 皮肤渲染（头像 / 预览 / 3D 等距视图）。只解码 PNG，体积最小。
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
+# 密码哈希：与 PHP `password_hash()` 的 bcrypt 互认。
+bcrypt = "0.19"
+sha2 = "0.11"
+hmac = "0.13"
+hex = "0.4"
+rand = "0.10"
+regex = "1"
+# reCAPTCHA 校验（未配置 sitekey/secretkey 时不发请求）。
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
 thiserror = "2"
 tracing = "0.1"
 
