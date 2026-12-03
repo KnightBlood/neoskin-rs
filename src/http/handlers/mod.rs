@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod auth;
 pub mod closet;
+pub mod home;
 pub mod lang;
 pub mod notification;
 pub mod oauth;

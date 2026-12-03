@@ -5,10 +5,16 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    assets, auth, closet, lang, notification, oauth, player, report, skinlib, spa, texture, user,
+    assets, auth, closet, home, lang, notification, oauth, player, report, skinlib, spa, texture,
+    user,
 };
 
 pub fn web(route: &mut Router) {
+    // 首页与 API 根
+    route.get("/", home::index);
+    route.any("/api", home::api_root);
+    route.get("/.well-known/change-password", home::change_password);
+
     // 语言包：/lang/zh_CN.js → blessing.i18n = {...}
     route.get("/lang/{file}", lang::show);
 
@@ -19,10 +25,23 @@ pub fn web(route: &mut Router) {
     route.get("/plugins/{*path}", assets::plugin_asset);
 
     // 认证
+    route.get("/auth/login", spa::page);
+    route.get("/auth/register", spa::page);
     route.post("/auth/login", auth::login);
     route.post("/auth/register", auth::register);
     route.post("/auth/logout", auth::logout);
     route.get("/auth/captcha", auth::captcha_image);
+
+    // 找回密码 / 重置密码 / 绑定邮箱 / 邮箱验证
+    route.get("/auth/forgot", auth::forgot_page);
+    route.post("/auth/forgot", auth::handle_forgot);
+    route.get("/auth/reset/{uid}", auth::reset_page);
+    route.post("/auth/reset/{uid}", auth::handle_reset);
+    route.get("/auth/bind", auth::bind_page);
+    route.post("/auth/bind", auth::bind);
+    route.get("/auth/verify/{user}", auth::verify_page);
+    route.post("/auth/verify/{user}", auth::handle_verify);
+    route.post("/user/email-verification", auth::send_verification_email);
     route.get("/api/user", auth::me);
 
     // SPA 契约

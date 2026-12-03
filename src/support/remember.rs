@@ -22,7 +22,22 @@ pub const REMEMBER_COOKIE: &str = "remember_web_59ba36addc2b2f9401580f014c7f58ea
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// 应用装配时注入的 APP_KEY。
+///
+/// 框架只把 `.env` 读进自己的 `Env`，不会写进程环境；签名（记住我 cookie、
+/// 签名 URL）要拿原始密钥，只能在装配阶段从 `config.app.key` 取一次。
+static INJECTED_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// 由 `configure()` 调用，把 `config/app.key` 交给签名模块。
+pub fn set_app_key(key: impl Into<String>) {
+    let _ = INJECTED_KEY.set(key.into());
+}
+
 fn app_key() -> laravel::Result<String> {
+    if let Some(key) = INJECTED_KEY.get() {
+        return Ok(key.clone());
+    }
+
     std::env::var("NEOSKIN_APP_KEY")
         .or_else(|_| std::env::var("APP_KEY"))
         .map_err(|_| laravel::Error::msg("APP_KEY is not configured"))

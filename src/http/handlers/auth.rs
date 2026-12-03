@@ -4,11 +4,14 @@
 
 use laravel::db;
 use laravel::prelude::*;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::models::player::Player;
 use crate::models::user::User;
-use crate::support::{auth, captcha, hash, locale, login_fails, oauth, options, player_name, remember, validation};
+use crate::support::{
+    api, auth, captcha, hash, locale, login_fails, oauth, options, player_name, remember, signed,
+    validation,
+};
 
 fn current_locale(request: &Request) -> String {
     locale::resolve(request, request.session().ok())
@@ -346,4 +349,443 @@ pub struct RegisterInput {
     pub player_name: Option<String>,
     #[serde(default)]
     pub nickname: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// 找回密码 / 重置密码 / 绑定邮箱 / 邮箱验证（PHP `AuthController`）
+// ---------------------------------------------------------------------------
+
+/// 未配置 SMTP 时的开关（PHP `config('mail.default')`）。
+async fn mail_available() -> laravel::Result<bool> {
+    if crate::support::mail::configured() {
+        return Ok(true);
+    }
+
+    Ok(!options::value("mail_driver").await?.trim().is_empty())
+}
+
+fn redirect_to(target: &str) -> Response {
+    let mut response = Response::default();
+    *response.status_mut() = laravel::http::StatusCode::FOUND;
+    if let Ok(value) = laravel::http::HeaderValue::from_str(target) {
+        response
+            .headers_mut()
+            .insert(laravel::http::header::LOCATION, value);
+    }
+
+    response
+}
+
+/// 找回密码的频率限制（PHP：`180 + last_mail_time - time()`，按 IP 计）。
+///
+/// 用进程内计数（与 `login_fails` 一致的取舍）：单实例下语义与 PHP 的
+/// Cache 实现相同，多实例部署时应换成共享缓存。
+fn forgot_too_frequent(ip: &str) -> bool {
+    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default();
+
+    let mut guard = LAST.lock().unwrap_or_else(|error| error.into_inner());
+    match guard.get(ip) {
+        Some(last) if now - last < 180 => true,
+        _ => {
+            guard.insert(ip.to_string(), now);
+            false
+        }
+    }
+}
+
+/// `GET /auth/forgot`：邮件未配置时 503，已登录跳回用户中心。
+pub async fn forgot_page(request: Request) -> laravel::Result<Response> {
+    if crate::support::auth::current_user(&request).await?.is_some() {
+        return Ok(redirect_to("/user"));
+    }
+    if !mail_available().await? {
+        let locale_code = current_locale(&request);
+        return Ok(Json(json!({
+            "message": crate::support::i18n::translate(&locale_code, "auth.forgot.disabled", None),
+        }))
+        .into_response()
+        .with_status(503));
+    }
+
+    crate::http::handlers::spa::page(request).await
+}
+
+/// `POST /auth/forgot`：发重置邮件。
+pub async fn handle_forgot(request: Request) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    let session = request.session()?;
+    let body: Value = request.parse()?;
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let email = text("email");
+    let captcha_input = text("captcha");
+
+    let mut errors = Map::new();
+    if email.is_empty() {
+        errors.insert(
+            "email".to_string(),
+            json!([validation::required(&locale_code, "email")]),
+        );
+    } else if !is_email(&email) {
+        errors.insert(
+            "email".to_string(),
+            json!([validation::email(&locale_code, "email")]),
+        );
+    }
+    if !captcha::verify(session, &captcha_input).await {
+        let secret = options::get("recaptcha_secretkey").await?;
+        errors.insert(
+            "captcha".to_string(),
+            json!([validation::captcha(
+                &locale_code,
+                captcha::is_recaptcha_enabled(secret.as_deref())
+            )]),
+        );
+    }
+    if !errors.is_empty() {
+        return Ok(validation::failed(errors));
+    }
+
+    if !mail_available().await? {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "auth.forgot.disabled", None),
+            1,
+        ));
+    }
+    if forgot_too_frequent(&request.ip().to_string()) {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "auth.forgot.frequent-mail", None),
+            2,
+        ));
+    }
+
+    let Some(user) = User::find_by_email(&email).await? else {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "auth.forgot.unregistered", None),
+            1,
+        ));
+    };
+
+    let uid = user.uid;
+    let path = format!("/auth/reset/{uid}");
+    let signed = signed::signed_path(
+        &path,
+        &[("uid", uid.to_string())],
+        Some(3600),
+    )?;
+    let url = format!("{}{}", request.origin(), signed);
+    let site_name = options::localized(&locale_code, "site_name").await?;
+    let html = format!(
+        "<p>您收到这封邮件，是因为有人在 {site_name} 的密码重置功能中使用了您的地址。</p>\
+         <p>点击此链接重置您的密码：<a href=\"{url}\">{url}</a></p>\
+         <p>如果您并没有访问过我们的网站，或没有进行上述操作，请忽略这封邮件。</p>"
+    );
+    let subject = format!("重置您在 {site_name} 上的账户密码");
+
+    if let Err(error) = crate::support::mail::send(&email, &subject, &html).await {
+        let mut params = Map::new();
+        params.insert("msg".into(), json!(error));
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "auth.forgot.failed", Some(&params)),
+            2,
+        ));
+    }
+
+    Ok(api::success(
+        crate::support::i18n::translate(&locale_code, "auth.forgot.success", None),
+        None,
+    ))
+}
+
+fn forbidden(locale_code: &str, key: &str) -> Response {
+    Json(json!({
+        "message": crate::support::i18n::translate(locale_code, key, None),
+    }))
+    .into_response()
+    .with_status(403)
+}
+
+/// `GET /auth/reset/{uid}`：签名有效才渲染重置页。
+pub async fn reset_page(Params(uid): Params<String>, request: Request) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    if !signed::has_valid_signature(&request) {
+        return Ok(forbidden(&locale_code, "auth.reset.invalid"));
+    }
+
+    let Ok(uid) = uid.parse::<i64>() else {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    };
+    if User::find_by_id(uid).await?.is_none() {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    }
+
+    crate::http::handlers::spa::page(request).await
+}
+
+/// `POST /auth/reset/{uid}`：改密（8~32 位，PHP 的规则比登录更严）。
+pub async fn handle_reset(
+    Params(uid): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    if !signed::has_valid_signature(&request) {
+        return Ok(forbidden(&locale_code, "auth.reset.invalid"));
+    }
+
+    let Ok(uid) = uid.parse::<i64>() else {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    };
+    if User::find_by_id(uid).await?.is_none() {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    }
+
+    let body: Value = request.parse()?;
+    let password = body
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if let Some(message) =
+        validation::password_message(&locale_code, "password", &password, 8, 32)
+    {
+        return Ok(validation::one("password", message));
+    }
+
+    let hashed = hash::hash_password(&password, None)
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    db::query!("UPDATE users SET password = {hashed} WHERE uid = {uid}")
+        .update()
+        .await?;
+
+    Ok(api::success(
+        crate::support::i18n::translate(&locale_code, "auth.reset.success", None),
+        None,
+    ))
+}
+
+/// `GET /auth/bind`：`EnsureEmailFilled` 中间件等价物（已有邮箱直接跳走）。
+pub async fn bind_page(request: Request) -> laravel::Result<Response> {
+    let Some(user) = crate::support::auth::current_user(&request).await? else {
+        return Ok(api::unauthenticated());
+    };
+    if !user.email.is_empty() {
+        return Ok(redirect_to("/user"));
+    }
+
+    crate::http::handlers::spa::page(request).await
+}
+
+/// `POST /auth/bind`：补填邮箱（PHP `fillEmail`）。
+pub async fn bind(request: Request) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    let Some(user) = crate::support::auth::current_user(&request).await? else {
+        return Ok(api::unauthenticated());
+    };
+    if !user.email.is_empty() {
+        return Ok(redirect_to("/user"));
+    }
+
+    let body: Value = request.parse()?;
+    let email = body
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    let mut errors = Map::new();
+    if email.is_empty() {
+        errors.insert(
+            "email".to_string(),
+            json!([validation::required(&locale_code, "email")]),
+        );
+    } else if !is_email(&email) {
+        errors.insert(
+            "email".to_string(),
+            json!([validation::email(&locale_code, "email")]),
+        );
+    } else if User::find_by_email(&email).await?.is_some() {
+        errors.insert(
+            "email".to_string(),
+            json!([validation::unique(&locale_code, "email")]),
+        );
+    }
+    if !errors.is_empty() {
+        return Ok(validation::failed(errors));
+    }
+
+    let uid = user.uid;
+    db::query!("UPDATE users SET email = {email} WHERE uid = {uid}")
+        .update()
+        .await?;
+
+    Ok(redirect_to("/user"))
+}
+
+/// `GET /auth/verify/{user}`：邮箱验证页（需要 `require_verification`）。
+pub async fn verify_page(
+    Params(_uid): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    if !options::bool_or("require_verification", false).await? {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.disabled", None),
+            1,
+        ));
+    }
+    if !signed::has_valid_signature(&request) {
+        return Ok(forbidden(&locale_code, "auth.verify.invalid"));
+    }
+
+    crate::http::handlers::spa::page(request).await
+}
+
+/// `POST /auth/verify/{user}`：校验邮箱并标记为已验证。
+pub async fn handle_verify(
+    Params(uid): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    if !signed::has_valid_signature(&request) {
+        return Ok(forbidden(&locale_code, "auth.verify.invalid"));
+    }
+
+    let Ok(uid) = uid.parse::<i64>() else {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    };
+    let Some(user) = User::find_by_id(uid).await? else {
+        return Ok(Json(json!({ "message": "Not Found" }))
+            .into_response()
+            .with_status(404));
+    };
+
+    let body: Value = request.parse()?;
+    let email = body
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if email.is_empty() {
+        return Ok(validation::one(
+            "email",
+            validation::required(&locale_code, "email"),
+        ));
+    }
+    if !is_email(&email) {
+        return Ok(validation::one(
+            "email",
+            validation::email(&locale_code, "email"),
+        ));
+    }
+    if !user.email.eq_ignore_ascii_case(&email) {
+        let mut errors = Map::new();
+        errors.insert(
+            "email".to_string(),
+            json!([crate::support::i18n::translate(
+                &locale_code,
+                "auth.verify.not-matched",
+                None
+            )]),
+        );
+
+        return Ok(validation::failed(errors));
+    }
+
+    db::query!("UPDATE users SET verified = 1 WHERE uid = {uid}")
+        .update()
+        .await?;
+
+    Ok(redirect_to("/user"))
+}
+
+/// `POST /user/email-verification`：重发验证邮件（60 秒一次）。
+pub async fn send_verification_email(request: Request) -> laravel::Result<Response> {
+    let locale_code = current_locale(&request);
+    let Some(user) = crate::support::auth::current_user(&request).await? else {
+        return Ok(api::unauthenticated());
+    };
+    if !options::bool_or("require_verification", false).await? {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.disabled", None),
+            1,
+        ));
+    }
+
+    let session = request.session()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default();
+    let last: i64 = session
+        .get::<Value>("last_mail_time")
+        .and_then(|value| value.as_i64())
+        .unwrap_or_default();
+    if now - last < 60 {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.frequent-mail", None),
+            1,
+        ));
+    }
+    if user.verified {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.verified", None),
+            1,
+        ));
+    }
+    if user.email.is_empty() {
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.missing-email", None),
+            1,
+        ));
+    }
+
+    let uid = user.uid;
+    let signed_url = signed::signed_path(&format!("/auth/verify/{uid}"), &[], None)?;
+    let url = format!("{}{}", request.origin(), signed_url);
+    let site_name = options::localized(&locale_code, "site_name").await?;
+    let html = format!(
+        "<p>您收到这封邮件，是因为有人在 {site_name} 注册时使用了您的地址。</p>\
+         <p>点击此链接验证您的邮箱：<a href=\"{url}\">{url}</a></p>\
+         <p>如果您并没有访问过我们的网站，请忽略这封邮件。</p>"
+    );
+    let subject = format!("验证您在 {site_name} 的邮箱");
+
+    if let Err(error) = crate::support::mail::send(&user.email, &subject, &html).await {
+        let mut params = Map::new();
+        params.insert("msg".into(), json!(error));
+        return Ok(api::failure(
+            crate::support::i18n::translate(&locale_code, "user.verification.failed", Some(&params)),
+            2,
+        ));
+    }
+
+    session.put("last_mail_time", now);
+
+    Ok(api::success(
+        crate::support::i18n::translate(&locale_code, "user.verification.success", None),
+        None,
+    ))
 }
