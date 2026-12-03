@@ -2861,3 +2861,126 @@ async fn admin_i18n_translations_crud(app: Application) {
         .await
         .assert_not_found();
 }
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_plugins_management(app: Application) {
+    let (uid, _) = seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 插件目录放到临时目录：只有这个用例会碰插件，且在任何插件请求之前设置。
+    let root = std::env::temp_dir().join(format!("neoskin-http-plugins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("hello")).expect("建目录");
+    std::fs::write(
+        root.join("hello/package.json"),
+        r#"{"name":"hello","title":"Hello","description":"示例","version":"1.0.0",
+            "readme":"README.md","require":{"blessing-skin-server":"^6.0"}}"#,
+    )
+    .expect("写清单");
+    std::fs::write(root.join("hello/README.md"), "# Hello 插件").expect("写说明");
+    // SAFETY: 测试进程里只有本用例读写 `PLUGINS_DIR`，且先于插件相关请求设置。
+    unsafe { std::env::set_var("PLUGINS_DIR", &root) };
+
+    // 权限：未登录 401、普通用户 403。
+    app.get("/admin/plugins/data").await.assert_unauthorized();
+    app.get("/admin/plugins/data")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    let response = app
+        .get("/admin/plugins/data")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    let list = response.json();
+    assert_eq!(list.as_array().map(Vec::len), Some(1), "{list}");
+    assert_eq!(list[0]["name"], json!("hello"));
+    assert_eq!(list[0]["enabled"], json!(false));
+    assert_eq!(list[0]["readme"], json!(true));
+    // 配置页需要执行插件代码，固定 false。
+    assert_eq!(list[0]["config"], json!(false));
+    assert_eq!(list[0]["icon"]["fa"], json!("plug"));
+
+    // README 渲染成 HTML。
+    app.get("/admin/plugins/readme/hello")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_ok()
+        .assert_see("<h1>Hello 插件</h1>");
+    app.get("/admin/plugins/readme/nobody")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_status(404);
+
+    // 配置页固定 404。
+    app.get("/admin/plugins/config/hello")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_status(404);
+
+    // 启用 / 禁用 / 未知动作 / 不存在。
+    app.post("/admin/plugins/manage")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "hello", "action": "enable" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+    app.get("/admin/plugins/data")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("0.enabled", json!(true));
+
+    app.post("/admin/plugins/manage")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "hello", "action": "disable" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+    app.get("/admin/plugins/data")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_json_path("0.enabled", json!(false));
+
+    app.post("/admin/plugins/manage")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "hello", "action": "nonsense" }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    app.post("/admin/plugins/manage")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "nobody", "action": "enable" }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    // 上传/远程安装只有超管可用（`seed_admin` 是超管，这里另建一个普通管理员）。
+    seed_admin_with("mod@example.com", 1).await;
+    let mod_login = login_as(&app, "mod@example.com").await;
+    app.post("/admin/plugins/wget")
+        .with_cookies_from(&mod_login)
+        .json(json!({ "url": "https://example.com/p.zip" }))
+        .await
+        .assert_status(403);
+
+    // 超管通过鉴权后先是校验失败（url 非法），不会真的发请求。
+    app.post("/admin/plugins/wget")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "url": "not-a-url" }))
+        .await
+        .assert_status(422);
+
+    // 删除：目录随之消失。
+    app.post("/admin/plugins/manage")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "name": "hello", "action": "delete" }))
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(0));
+    assert!(!root.join("hello").exists(), "插件目录应被删除");
+
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(uid > 0);
+}
