@@ -48,15 +48,18 @@ Go 侧能一次性迁完，是因为 Goravel 的 `http.Context` 只被控制器�
 - [x] 会话登录、CSRF、remember cookie
 - [x] Bearer token 与 scope（RS256 JWT + `oauth_access_tokens`，Passport 兼容；
   session 登录等价 transient token 全通过，scope 缺失返回 Passport 风格 403）
-- [ ] `/user`、`/user/player`、`/user/closet`、`/skinlib` 的 JSON 端点
-- [ ] OAuth2（authorize/token/refresh/personal-access-tokens；密钥管理与
-  `oauth::keys()/sign_rs256/authorize` 已就绪）
+- [x] `/user`、`/user/player`、`/user/closet`、`/skinlib` 的 JSON 端点
+- [x] OAuth2（authorize/token/refresh/personal-access-tokens；RS256 + `oauth_access_tokens`，
+  与 PHP Passport 共库）
 
 ### 三期：管理端与扩展
 
-- `/admin/*`（用户、角色、皮肤库、举报、通知、i18n、插件市场、更新）
-- 插件系统：Filter/Hook 事件、原生插件加载（`libloading` ABI 保持不变）
-- 安装向导 `/setup/*` 与自动升级
+- [x] `/admin/*`（仪表盘、图表、状态、选项组、用户、角色、衣柜、举报、通知、
+  公告、i18n、插件与插件市场、在线更新）
+- [x] 安装向导 `/setup/*` 与在线更新（含运行包校验、暂存、安装）
+- [ ] 插件系统：Filter/Hook 事件与原生插件加载——**不移植**。Rust 端只做
+  「目录 + 清单」层面的管理（启用状态、README、依赖检查、zip 安装），
+  与 Go 端一致；执行 PHP 插件本体不在迁移范围内
 
 ## 3.1 本期落地清单（本地分支已验证）
 

@@ -5,9 +5,9 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_update, admin_users, assets, auth, closet, home, lang,
-    notification, oauth,
-    player, report, skinlib, spa, texture, user,
+    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_update, admin_users, assets, auth,
+    closet, home, ignition, lang, notification, oauth,
+    player, report, setup, skinlib, spa, texture, user,
 };
 
 pub fn web(route: &mut Router) {
@@ -222,6 +222,17 @@ pub fn web(route: &mut Router) {
     route.post("/admin/i18n", admin_i18n::create);
     route.put("/admin/i18n/{line}", admin_i18n::update);
     route.delete("/admin/i18n/{line}", admin_i18n::delete);
+
+    // 安装向导（已写入 install.lock 后一律渲染「已安装」页）
+    route.get("/setup", setup::welcome);
+    route.any("/setup/database", setup::database);
+    route.get("/setup/info", setup::info);
+    route.post("/setup/finish", setup::finish);
+
+    // Ignition 开发工具（仅 APP_DEBUG 且环境为 local/development）
+    route.get("/_ignition/health-check", ignition::health_check);
+    route.post("/_ignition/execute-solution", ignition::execute_solution);
+    route.post("/_ignition/update-config", ignition::update_config);
 
     // OAuth2（Passport 13 的 JSON API）
     route.get("/oauth/scopes", oauth::scopes);

@@ -3052,3 +3052,76 @@ async fn admin_update_endpoints_require_super_admin(app: Application) {
         .await
         .assert_status(403);
 }
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn setup_wizard_creates_super_admin(app: Application) {
+    // `install.lock` 落在测试存储目录里，前后都清掉，避免影响重复运行。
+    let lock = neoskin_rs::support::storage::storage_root().join("install.lock");
+    let _ = std::fs::remove_file(&lock);
+
+    app.get("/setup").await.assert_ok().assert_see("安装程序");
+    // 测试库连得上，数据库这一步直接跳到信息页。
+    app.get("/setup/database").await.assert_status(302);
+    app.get("/setup/info").await.assert_ok().assert_see("填写信息");
+
+    // 校验失败时回显表单。
+    app.post("/setup/finish")
+        .json(json!({ "email": "not-an-email", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "password" }))
+        .await
+        .assert_ok()
+        .assert_see("填写信息");
+
+    app.post("/setup/finish")
+        .json(json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "different" }))
+        .await
+        .assert_ok()
+        .assert_see("填写信息");
+
+    // 正常完成：建超级管理员 + 写选项 + 加锁。
+    app.post("/setup/finish")
+        .json(json!({ "email": "root@example.com", "nickname": "站长", "site_name": "测试站",
+                      "password": "password", "password_confirmation": "password" }))
+        .await
+        .assert_ok()
+        .assert_see("安装成功");
+
+    let user = neoskin_rs::models::user::User::find_by_email("root@example.com")
+        .await
+        .expect("查询")
+        .expect("应创建超级管理员");
+    assert_eq!(user.permission, neoskin_rs::models::user::PERMISSION_SUPER_ADMIN);
+    assert!(user.verified);
+    assert_eq!(
+        neoskin_rs::support::options::string_or("site_name", "").await.expect("选项"),
+        "测试站"
+    );
+    assert!(lock.exists(), "应写入 install.lock");
+
+    // 加锁后再访问，任何一步都显示「已安装」。
+    app.get("/setup").await.assert_ok().assert_see("已安装过");
+    app.get("/setup/info").await.assert_ok().assert_see("已安装过");
+    app.post("/setup/finish")
+        .json(json!({ "email": "x@example.com", "nickname": "x", "site_name": "x",
+                      "password": "password", "password_confirmation": "password" }))
+        .await
+        .assert_ok()
+        .assert_see("已安装过");
+
+    let _ = std::fs::remove_file(&lock);
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn ignition_endpoints_are_closed_outside_local(app: Application) {
+    // 测试环境的 APP_ENV 是 testing，三个端点一律 403。
+    app.get("/_ignition/health-check").await.assert_status(403);
+    app.post("/_ignition/execute-solution")
+        .json(json!({ "solution": "x" }))
+        .await
+        .assert_status(403);
+    app.post("/_ignition/update-config")
+        .json(json!({ "theme": "dark", "editor": "vscode", "hide_solutions": "1" }))
+        .await
+        .assert_status(403);
+}
