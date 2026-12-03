@@ -4,6 +4,7 @@ pub mod assets;
 pub mod auth;
 pub mod closet;
 pub mod lang;
+pub mod notification;
 pub mod player;
 pub mod report;
 pub mod skinlib;

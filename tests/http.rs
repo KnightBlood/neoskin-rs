@@ -1343,3 +1343,203 @@ async fn report_api_respects_scope_and_role(app: Application) {
         .await
         .assert_json_path("data.status", json!(2));
 }
+
+// ---------------------------------------------------------------------------
+// 站内信与收件箱（/api/user/inbox、/api/user/notifications、/admin/notifications）
+// ---------------------------------------------------------------------------
+
+/// 管理员发一条站内信给所有人，返回 302 响应。
+async fn send_broadcast(
+    app: &Application,
+    admin_login: &laravel::testing::TestResponse,
+    title: &str,
+    content: &str,
+) -> laravel::testing::TestResponse {
+    app.post("/admin/notifications/send")
+        .with_cookies_from(admin_login)
+        .json(json!({ "receiver": "all", "title": title, "content": content }))
+        .await
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_send_delivers_inbox_message(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 未登录 401、普通用户 403。
+    app.post("/admin/notifications/send")
+        .json(json!({ "receiver": "all", "title": "hi" }))
+        .await
+        .assert_unauthorized();
+    app.post("/admin/notifications/send")
+        .with_cookies_from(&login)
+        .json(json!({ "receiver": "all", "title": "hi" }))
+        .await
+        .assert_status(403);
+
+    // 标题超长 / 受众非法 → 422。
+    let response = send_broadcast(&app, &admin_login, &"t".repeat(21), "").await;
+    response.assert_status(422);
+    assert!(response.json()["errors"]["title"][0].is_string());
+    let response = app
+        .post("/admin/notifications/send")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "receiver": "nobody", "title": "ok" }))
+        .await;
+    response.assert_status(422);
+    assert!(response.json()["errors"]["receiver"][0].is_string());
+
+    // 正常发送：302 回后台首页。
+    let response = send_broadcast(&app, &admin_login, "维护通知", "**今晚** 例行维护").await;
+    response.assert_status(302);
+    response.assert_header("location", "/admin");
+
+    // 收件箱：1 条未读，正文已从 Markdown 渲染成 HTML。
+    let inbox = app.get("/api/user/inbox").with_cookies_from(&login).await;
+    inbox.assert_ok();
+    inbox.assert_json_path("total", json!(1));
+    inbox.assert_json_path("unread", json!(1));
+    inbox.assert_json_path("data.0.title", json!("维护通知"));
+    inbox.assert_json_path("data.0.preview", json!("今晚 例行维护"));
+    let id = inbox.json()["data"][0]["id"]
+        .as_str()
+        .expect("notification id")
+        .to_string();
+
+    // 详情：返回渲染后的 HTML 并标记已读。
+    let detail = app
+        .get(&format!("/api/user/inbox/{id}"))
+        .with_cookies_from(&login)
+        .await;
+    detail.assert_ok();
+    detail.assert_json_path("data.title", json!("维护通知"));
+    assert!(
+        detail.json()["data"]["content"]
+            .as_str()
+            .is_some_and(|html| html.contains("<strong>今晚</strong>"))
+    );
+
+    let after = app.get("/api/user/inbox").with_cookies_from(&login).await;
+    after.assert_json_path("unread", json!(0));
+    assert!(after.json()["data"][0]["read_at"].is_string());
+
+    // 不存在的 id：404。
+    app.get("/api/user/inbox/not-a-real-id")
+        .with_cookies_from(&login)
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn unread_notifications_api_marks_read_once(app: Application) {
+    let (uid, _) = seed_player().await;
+    seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+    send_broadcast(&app, &admin_login, "公告", "内容").await;
+
+    let token = mint_token(uid, r#"["Notification.Read"]"#, false).await;
+
+    let list = app.get("/api/user/notifications").token(&token).await;
+    list.assert_ok();
+    let items = list.json();
+    assert_eq!(items.as_array().map(Vec::len), Some(1));
+    assert_eq!(items[0]["title"], json!("公告"));
+    let id = items[0]["id"].as_str().expect("id").to_string();
+
+    // 第一次读取：返回详情并标记已读。
+    let read = app
+        .post(&format!("/api/user/notifications/{id}"))
+        .token(&token)
+        .await;
+    read.assert_ok();
+    read.assert_json_path("title", json!("公告"));
+    assert!(
+        read.json()["content"]
+            .as_str()
+            .is_some_and(|html| html.contains("内容"))
+    );
+    assert!(
+        read.json()["time"]
+            .as_str()
+            .is_some_and(|time| time.len() == 19)
+    );
+
+    // 已读之后再读：404（PHP 只认未读）。
+    app.post(&format!("/api/user/notifications/{id}"))
+        .token(&token)
+        .await
+        .assert_not_found();
+
+    // 未读列表清空。
+    let list = app.get("/api/user/notifications").token(&token).await;
+    assert_eq!(list.json().as_array().map(Vec::len), Some(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn withdrawn_communication_hides_message(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+    send_broadcast(&app, &admin_login, "会被撤回", "内容").await;
+
+    let inbox = app.get("/api/user/inbox").with_cookies_from(&login).await;
+    let id = inbox.json()["data"][0]["id"].as_str().expect("id").to_string();
+
+    // 撤回通信后，站内信不再可见（列表为空、详情 404）。
+    let migration_guard = "withdrawn";
+    db::query!("UPDATE communications SET status = {migration_guard}")
+        .update()
+        .await
+        .expect("withdraw");
+
+    let inbox = app.get("/api/user/inbox").with_cookies_from(&login).await;
+    inbox.assert_json_path("total", json!(0));
+    app.get(&format!("/api/user/inbox/{id}"))
+        .with_cookies_from(&login)
+        .await
+        .assert_not_found();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn send_respects_uid_audience_and_api_scope(app: Application) {
+    let (uid, _) = seed_player().await;
+    let admin_uid = seed_admin().await;
+    let admin_login = login_as(&app, "admin@example.com").await;
+
+    // 指定 uid（表单里是字符串）。
+    app.post("/admin/notifications/send")
+        .with_cookies_from(&admin_login)
+        .form(json!({ "receiver": "uid", "uid": uid.to_string(), "title": "定向", "content": "只给你" }))
+        .await
+        .assert_status(302);
+
+    app.get("/api/user/inbox")
+        .with_cookies_from(&login_as_steve(&app).await)
+        .await
+        .assert_json_path("total", json!(1));
+
+    // 不存在 uid → 422。
+    app.post("/admin/notifications/send")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "receiver": "uid", "uid": 9999, "title": "x" }))
+        .await
+        .assert_status(422);
+
+    // API 入口：缺 scope 403，有 scope 才能发。
+    let unscoped = mint_token(admin_uid, r#"["User.Read"]"#, false).await;
+    app.post("/api/admin/notifications")
+        .token(&unscoped)
+        .json(json!({ "receiver": "all", "title": "x" }))
+        .await
+        .assert_status(403);
+
+    let scoped = mint_token(admin_uid, r#"["Notification.ReadWrite"]"#, false).await;
+    app.post("/api/admin/notifications")
+        .token(&scoped)
+        .json(json!({ "receiver": "all", "title": "广播", "content": "hi" }))
+        .await
+        .assert_status(302);
+}
