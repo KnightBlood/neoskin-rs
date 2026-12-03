@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RUST_VERSION: "1.94.0"
+  RUST_VERSION: "1.100.1"
   NODE_VERSION: "24"
   FRONTEND_REF: "v6.0.10_patch"
 
@@ -37,7 +37,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --lib --tests
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --lib --tests 2>&1 | tee cargo-test.log
+      # 失败时把现场写进 annotation：没有日志下载权限也能从 check-runs API 读到。
+      - name: Surface test failures
+        if: failure()
+        shell: bash
+        run: |
+          awk '/^(---- |thread .* panicked|error\[|error: test failed|test .* FAILED)/{c=12} c>0{print; c--}' cargo-test.log \
+            | head -150 | while IFS= read -r line; do
+                esc=${line//%/%%}
+                echo "::error title=cargo-test::${esc}"
+              done
+          echo "----- last 80 lines -----"
+          tail -80 cargo-test.log
 
   platform:
     name: Platform (${{ matrix.os }} / ${{ matrix.arch }})
@@ -97,23 +113,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 框架的 `refresh_database` 会为每个测试建一个 slot 库
+          # （`blessing_skin_test_<n>`），所以连接用户必须有 CREATE DATABASE 权限，
+          # 这里统一用服务端的超级用户。
           - db: mysql
             image: mysql:8.4
             port: 3306
-            username: blessing
-            password: "123456"
+            url: mysql://root:root@127.0.0.1:3306/blessing_skin
             health: "mysqladmin ping -h localhost -uroot -proot"
           - db: mariadb
             image: mariadb:11.8
             port: 3306
-            username: blessing
-            password: "123456"
+            url: mariadb://root:root@127.0.0.1:3306/blessing_skin
             health: "healthcheck.sh --connect --innodb_initialized"
           - db: pgsql
             image: postgres:18
             port: 5432
-            username: postgres
-            password: "123456"
+            url: postgres://postgres:123456@127.0.0.1:5432/blessing_skin
             health: "pg_isready -U postgres"
     services:
       database:
@@ -121,12 +137,8 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: blessing_skin
-          MYSQL_USER: blessing
-          MYSQL_PASSWORD: "123456"
           MARIADB_ROOT_PASSWORD: root
           MARIADB_DATABASE: blessing_skin
-          MARIADB_USER: blessing
-          MARIADB_PASSWORD: "123456"
           POSTGRES_PASSWORD: "123456"
           POSTGRES_DB: blessing_skin
         ports:
@@ -137,12 +149,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      DB_CONNECTION: ${{ matrix.db }}
-      DB_HOST: 127.0.0.1
-      DB_PORT: ${{ matrix.port }}
-      DB_DATABASE: blessing_skin
-      DB_USERNAME: ${{ matrix.username }}
-      DB_PASSWORD: ${{ matrix.password }}
+      NEOSKIN_TEST_DATABASE_URL: ${{ matrix.url }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -154,55 +161,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --test db_matrix -- --nocapture
+      - name: Migrations & queries
+        run: cargo test --test db_matrix -- --nocapture
 
-  browser-e2e:
-    name: Browser E2E (Playwright)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - name: Install system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev unzip
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: tests/browser/package-lock.json
-      - name: Install browser test deps
-        run: npm ci --prefix tests/browser
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-
-      - name: Fetch legacy frontend assets
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch "$FRONTEND_REF" https://github.com/DreamCraft-Tech/blessing-skin-server-patch.git /tmp/bs-src
-          corepack enable
-          (cd /tmp/bs-src && yarn install --frozen-lockfile && yarn build &&
-            cp resources/assets/src/images/bg.webp resources/assets/src/images/favicon.ico public/app/ &&
-            cp resources/assets/standalone/*.js public/app/)
-          mkdir -p public
-          rm -rf public/app
-          cp -r /tmp/bs-src/public/app public/app
-      - name: Setup Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@v2
-        with:
-          chrome-version: stable
-      - name: Export Chrome path
-        run: echo "NEOSKIN_CHROME_PATH=${{ steps.chrome.outputs.chrome-path }}" >> "$GITHUB_ENV"
-      - name: Build
-        run: cargo build --tests
-      - name: Browser E2E
-        env:
-          NEOSKIN_BROWSER_E2E: "1"
-        run: cargo test --test browser -- --nocapture
+  # 浏览器 E2E 由同源的 Go 实现（neoskin-go）覆盖：两边共用同一套前端产物与
+  # `/api/*` 契约，Rust 端不再维护第二份 Playwright 脚本。管理端与站内的
+  # 页面壳、静态资源回落由 `tests/http.rs` 里的 SPA 用例断言。

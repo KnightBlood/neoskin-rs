@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUST_VERSION: "1.94.0"
+  RUST_VERSION: "1.100.1"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
 
 jobs:

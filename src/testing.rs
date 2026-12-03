@@ -6,6 +6,19 @@ use laravel::foundation::ApplicationBuilder;
 
 use crate::support::{paths, skin, storage};
 
+/// 测试使用的数据库连接串。
+///
+/// 默认是内存 SQLite；CI 的 DB 矩阵用 `NEOSKIN_TEST_DATABASE_URL` 指向
+/// MySQL / MariaDB / PostgreSQL，`refresh_database` 会为每个测试借一个独立的
+/// slot 库（`<库名>_test_<n>`），因此并行测试之间不会互相干扰。
+fn database_url() -> String {
+    std::env::var("NEOSKIN_TEST_DATABASE_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "sqlite::memory:".to_string())
+}
+
 pub fn configure() -> ApplicationBuilder {
     // 纹理文件落在 `target/test-storage`，不写进仓库的 `storage/`，也不需要额外的写权限。
     storage::set_root_override(
@@ -15,6 +28,8 @@ pub fn configure() -> ApplicationBuilder {
     );
     // 静态资源与前端产物仍从仓库的 `public/` 读。
     paths::set_base_override(env!("CARGO_MANIFEST_DIR"));
+
+    let url = database_url();
 
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -31,7 +46,7 @@ pub fn configure() -> ApplicationBuilder {
             ("QUEUE_CONNECTION", "sync"),
             ("SESSION_DRIVER", "memory"),
             // 每个测试独立的内存库；`refresh_database` 会在其上跑迁移。
-            ("DATABASE_URL", "sqlite::memory:"),
+            ("DATABASE_URL", url.as_str()),
         ])
         .refresh_database()
 }
