@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::models::closet::ClosetItem;
 use crate::models::texture::Texture;
-use crate::support::{api, locale, validation};
+use crate::support::{api, locale, oauth, validation};
 
 /// 读取裸查询串参数（框架没有直接暴露 `$_GET`）。
 fn query_param(request: &Request, key: &str) -> Option<String> {
@@ -87,18 +87,22 @@ fn item_json(texture: &Texture, uid: i64, item_name: Option<&str>) -> Value {
 }
 
 /// `GET /api/closet`：分页列表（`?category=skin|cape&q=&page=&perPage=`）。
+///
+/// PHP `scope:Closet.Read,Closet.ReadWrite`：session 登录全通过，
+/// Bearer token 至少命中一个。
 pub async fn list(request: Request) -> laravel::Result<Response> {
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Closet.Read", "Closet.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
+    let uid = actor.uid();
 
     let category = query_param(&request, "category").unwrap_or_else(|| "skin".to_string());
     let search = query_param(&request, "q").unwrap_or_default();
     let page = positive(query_param(&request, "page"), 1);
     let per_page = positive(query_param(&request, "perPage"), 6);
 
-    let items = ClosetItem::list_of(user.uid).await?;
+    let items = ClosetItem::list_of(uid).await?;
     let tids: Vec<i64> = items.iter().map(|item| item.texture_tid).collect();
     let textures = Texture::find_many(&tids).await?;
 
@@ -133,7 +137,7 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
         .iter()
         .skip(offset)
         .take(per_page as usize)
-        .map(|(texture, name)| item_json(texture, user.uid, name.as_deref()))
+        .map(|(texture, name)| item_json(texture, uid, name.as_deref()))
         .collect();
 
     Ok(Json(api::paginate(&request, window, total, page, per_page)).into_response())
@@ -141,19 +145,19 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
 
 /// `GET /api/closet/ids`：衣柜内全部材质 tid。
 pub async fn ids(request: Request) -> laravel::Result<Response> {
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Closet.Read", "Closet.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
-    Ok(Json(json!(ClosetItem::ids_of(user.uid).await?)).into_response())
+    Ok(Json(json!(ClosetItem::ids_of(actor.uid()).await?)).into_response())
 }
 
 /// `POST /api/closet`：把材质加入衣柜（`{"tid":1,"name":"..."}`）。
 pub async fn add(request: Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(&request, request.session().ok());
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Closet.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
@@ -170,11 +174,11 @@ pub async fn add(request: Request) -> laravel::Result<Response> {
         return Ok(api::failure("材质不存在", 1));
     };
     // PHP：只能收藏自己的或公开的材质。
-    let owned = texture.uploader == user.uid;
+    let owned = texture.uploader == actor.uid();
     if !owned && texture.public == 0 {
         return Ok(api::failure("你没有权限收藏此材质", 1));
     }
-    if ClosetItem::contains(user.uid, tid).await? {
+    if ClosetItem::contains(actor.uid(), tid).await? {
         return Ok(api::failure("该材质已在衣柜中", 1));
     }
 
@@ -186,7 +190,7 @@ pub async fn add(request: Request) -> laravel::Result<Response> {
         .map(str::to_string)
         .unwrap_or_else(|| texture.name.clone());
 
-    let uid = user.uid;
+    let uid = actor.uid();
     laravel::db::query!(
         "INSERT INTO user_closet (user_uid, texture_tid, item_name) \
          VALUES ({uid}, {tid}, {name})"
@@ -199,8 +203,8 @@ pub async fn add(request: Request) -> laravel::Result<Response> {
 
 /// `DELETE /api/closet/{tid}`：从衣柜移除。
 pub async fn remove(Params(tid): Params<String>, request: Request) -> laravel::Result<Response> {
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Closet.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
@@ -208,7 +212,7 @@ pub async fn remove(Params(tid): Params<String>, request: Request) -> laravel::R
         return Ok(api::failure("材质不存在", 1));
     };
 
-    let uid = user.uid;
+    let uid = actor.uid();
     laravel::db::query!(
         "DELETE FROM user_closet WHERE user_uid = {uid} AND texture_tid = {tid}"
     )
@@ -220,8 +224,8 @@ pub async fn remove(Params(tid): Params<String>, request: Request) -> laravel::R
 
 /// `PUT /api/closet/{tid}`：重命名衣柜条目。
 pub async fn rename(Params(tid): Params<String>, request: Request) -> laravel::Result<Response> {
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Closet.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
@@ -235,7 +239,7 @@ pub async fn rename(Params(tid): Params<String>, request: Request) -> laravel::R
         return Ok(api::failure("名称不能为空", 1));
     }
 
-    let uid = user.uid;
+    let uid = actor.uid();
     laravel::db::query!(
         "UPDATE user_closet SET item_name = {name} \
          WHERE user_uid = {uid} AND texture_tid = {tid}"

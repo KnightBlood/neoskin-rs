@@ -46,9 +46,11 @@ Go 侧能一次性迁完，是因为 Goravel 的 `http.Context` 只被控制器�
 ### 二期：认证与写操作
 
 - [x] 会话登录、CSRF、remember cookie
-- [ ] Bearer token 与 scope
+- [x] Bearer token 与 scope（RS256 JWT + `oauth_access_tokens`，Passport 兼容；
+  session 登录等价 transient token 全通过，scope 缺失返回 Passport 风格 403）
 - [ ] `/user`、`/user/player`、`/user/closet`、`/skinlib` 的 JSON 端点
-- [ ] OAuth2（authorize/token/refresh/personal-access-tokens）
+- [ ] OAuth2（authorize/token/refresh/personal-access-tokens；密钥管理与
+  `oauth::keys()/sign_rs256/authorize` 已就绪）
 
 ### 三期：管理端与扩展
 

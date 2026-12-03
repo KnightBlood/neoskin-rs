@@ -8,7 +8,7 @@ use serde_json::{Map, json};
 
 use crate::models::player::Player;
 use crate::models::user::User;
-use crate::support::{auth, captcha, hash, locale, login_fails, options, player_name, remember, validation};
+use crate::support::{auth, captcha, hash, locale, login_fails, oauth, options, player_name, remember, validation};
 
 fn current_locale(request: &Request) -> String {
     locale::resolve(request, request.session().ok())
@@ -137,8 +137,16 @@ pub async fn logout(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /api/user`
+/// `GET /api/user`：当前用户（PHP `scope:User.Read`）。
+///
+/// session / remember cookie / Bearer token 均可访问。
 pub async fn me(request: Request) -> laravel::Result<Response> {
-    match auth::current_user(&request).await? {
+    let actor = match oauth::authorize(&request, &["User.Read"]).await? {
+        Ok(actor) => actor,
+        Err(response) => return Ok(response),
+    };
+
+    match actor.user().await? {
         Some(user) => Ok(Json(json!({
             "code": 0,
             "message": "",
