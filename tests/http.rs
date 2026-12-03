@@ -2984,3 +2984,71 @@ async fn admin_plugins_management(app: Application) {
     let _ = std::fs::remove_dir_all(&root);
     assert!(uid > 0);
 }
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn admin_update_endpoints_require_super_admin(app: Application) {
+    seed_player().await;
+    seed_admin().await;
+    let login = login_as_steve(&app).await;
+
+    // 更新源指向本地关闭端口，避免测试依赖外网。
+    neoskin_rs::support::options::set("update_source", "http://127.0.0.1:9/update.json")
+        .await
+        .expect("设置更新源");
+
+    // 页面壳不鉴权，接口要求超管。
+    app.get("/admin/update").await.assert_ok().assert_see("id=\"root\"");
+    app.get("/api/admin/update/info").await.assert_unauthorized();
+    app.get("/api/admin/update/info")
+        .with_cookies_from(&login)
+        .await
+        .assert_status(403);
+
+    // 普通管理员也不行（PHP `role:super-admin`）。
+    seed_admin_with("mod@example.com", 1).await;
+    let mod_login = login_as(&app, "mod@example.com").await;
+    app.get("/api/admin/update/info")
+        .with_cookies_from(&mod_login)
+        .await
+        .assert_status(403);
+
+    let admin_login = login_as(&app, "admin@example.com").await;
+    let response = app
+        .get("/api/admin/update/info")
+        .with_cookies_from(&admin_login)
+        .await;
+    response.assert_ok();
+    response.assert_json_path("current", json!(neoskin_rs::console::VERSION));
+    response.assert_json_path("can_update", json!(false));
+    response.assert_json_path("package", json!(null));
+    // 连不上更新源时会把原因带回来。
+    let payload = response.json();
+    assert!(
+        payload["error"].as_str().is_some_and(|text| !text.is_empty()),
+        "{payload}"
+    );
+
+    // 下载：更新源不可用 → 200 + code 1。
+    app.post("/admin/update/download")
+        .with_cookies_from(&admin_login)
+        .await
+        .assert_ok()
+        .assert_json_path("code", json!(1));
+
+    // 安装：id 缺失 → 422；长度不对 → 422；没有暂存包 → 403。
+    app.post("/admin/update/install")
+        .with_cookies_from(&admin_login)
+        .json(json!({}))
+        .await
+        .assert_status(422);
+    app.post("/admin/update/install")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "id": "short" }))
+        .await
+        .assert_status(422);
+    app.post("/admin/update/install")
+        .with_cookies_from(&admin_login)
+        .json(json!({ "id": "0123456789abcdef0123456789abcdef" }))
+        .await
+        .assert_status(403);
+}

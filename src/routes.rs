@@ -5,7 +5,7 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_users, assets, auth, closet, home, lang,
+    admin, admin_communications, admin_i18n, admin_players, admin_plugins, admin_update, admin_users, assets, auth, closet, home, lang,
     notification, oauth,
     player, report, skinlib, spa, texture, user,
 };
@@ -208,6 +208,13 @@ pub fn web(route: &mut Router) {
     route.get("/admin/plugins/market", admin_plugins::market_page);
     route.get("/admin/plugins/market/list", admin_plugins::market_list);
     route.post("/admin/plugins/market/download", admin_plugins::market_download);
+
+    // 管理端：在线更新（限超管）
+    route.get("/admin/update", admin_update::page);
+    route.get("/api/admin/update/info", admin_update::info);
+    route.post("/admin/update/download", admin_update::download);
+    route.post("/admin/update/upload", admin_update::upload);
+    route.post("/admin/update/install", admin_update::install);
 
     // 管理端：翻译（language_lines 覆盖项）
     route.get("/admin/i18n", admin_i18n::page);
