@@ -5,6 +5,7 @@ pub mod admin_communications;
 pub mod admin_i18n;
 pub mod admin_players;
 pub mod admin_plugins;
+pub mod admin_update;
 pub mod admin_users;
 pub mod assets;
 pub mod auth;

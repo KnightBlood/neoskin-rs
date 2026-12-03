@@ -23,4 +23,5 @@ pub mod signed;
 pub mod skin;
 pub mod skin3d;
 pub mod storage;
+pub mod update;
 pub mod validation;
