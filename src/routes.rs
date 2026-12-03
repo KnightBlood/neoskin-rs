@@ -5,7 +5,7 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    assets, auth, closet, lang, notification, player, report, skinlib, spa, texture, user,
+    assets, auth, closet, lang, notification, oauth, player, report, skinlib, spa, texture, user,
 };
 
 pub fn web(route: &mut Router) {
@@ -96,6 +96,23 @@ pub fn web(route: &mut Router) {
     route.post("/api/user/notifications/{id}", notification::read);
     route.post("/admin/notifications/send", notification::send);
     route.post("/api/admin/notifications", notification::send_api);
+
+    // OAuth2（Passport 13 的 JSON API）
+    route.get("/oauth/scopes", oauth::scopes);
+    route.get("/oauth/clients", oauth::clients);
+    route.post("/oauth/clients", oauth::store_client);
+    route.put("/oauth/clients/{client}", oauth::update_client);
+    route.delete("/oauth/clients/{client}", oauth::delete_client);
+    route.get("/oauth/authorize", oauth::authorize);
+    route.post("/oauth/authorize", oauth::approve);
+    route.delete("/oauth/authorize", oauth::deny);
+    route.post("/oauth/token", oauth::token);
+    route.post("/oauth/token/refresh", oauth::refresh_transient);
+    route.get("/oauth/tokens", oauth::tokens);
+    route.delete("/oauth/tokens/{token}", oauth::delete_token);
+    route.get("/oauth/personal-access-tokens", oauth::personal_tokens);
+    route.post("/oauth/personal-access-tokens", oauth::store_personal_token);
+    route.delete("/oauth/personal-access-tokens/{token}", oauth::delete_personal_token);
 
     // 纹理原始文件
     route.get("/textures/{hash}", texture::show);

@@ -7,6 +7,7 @@
 
 pub mod closet;
 pub mod notification;
+pub mod oauth;
 pub mod option;
 pub mod player;
 pub mod report;

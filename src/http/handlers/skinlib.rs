@@ -607,14 +607,14 @@ async fn duplicate_of(digest: &str, uid: i64) -> laravel::Result<Option<i64>> {
 }
 
 fn parse_public(value: Option<&Value>) -> bool {
-    let truthy = match value {
+    
+
+    match value {
         Some(Value::Bool(flag)) => *flag,
         Some(Value::Number(number)) => number.as_i64().is_some_and(|value| value != 0),
         Some(Value::String(text)) => matches!(text.as_str(), "1" | "true" | "on"),
         _ => false,
-    };
-
-    truthy
+    }
 }
 
 #[laravel::input]

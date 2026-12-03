@@ -28,6 +28,19 @@ fn app_key() -> laravel::Result<String> {
         .map_err(|_| laravel::Error::msg("APP_KEY is not configured"))
 }
 
+/// APP_KEY 的原始字节（`base64:` 前缀按 Laravel 约定解码）。
+pub fn app_key_bytes() -> laravel::Result<Vec<u8>> {
+    use base64::Engine;
+
+    let key = app_key()?;
+    match key.strip_prefix("base64:") {
+        Some(encoded) => base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| laravel::Error::msg("invalid APP_KEY")),
+        None => Ok(key.into_bytes()),
+    }
+}
+
 fn password_mac(password_hash: &str) -> laravel::Result<String> {
     let key = app_key()?;
     let mut mac = HmacSha256::new_from_slice(key.as_bytes())
