@@ -149,6 +149,22 @@ pub fn http_date(seconds: i64) -> String {
     )
 }
 
+/// PHP 统一的日期时间格式 `Y-m-d H:i:s`（四端 JSON 里的时间字段都用它）。
+pub fn datetime_string(value: laravel::time::civil::DateTime) -> String {
+    let date = value.date();
+    let time = value.time();
+
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        date.year(),
+        date.month(),
+        date.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    )
+}
+
 /// 公历年月日 → 「1970-01-01 起的天数」（Howard Hinnant 的 days_from_civil）。
 pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
@@ -179,7 +195,14 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{http_date, is_valid_hash};
+    use super::{datetime_string, http_date, is_valid_hash};
+
+    #[test]
+    fn formats_php_datetime() {
+        let value = laravel::time::civil::DateTime::new(2026, 12, 1, 8, 30, 0, 0).expect("datetime");
+
+        assert_eq!(datetime_string(value), "2026-12-01 08:30:00");
+    }
 
     #[test]
     fn accepts_sha256_hex_and_refuses_traversal() {

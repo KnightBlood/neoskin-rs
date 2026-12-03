@@ -4,7 +4,7 @@
 
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, auth, lang, spa, texture};
+use crate::http::handlers::{assets, auth, closet, lang, player, spa, texture};
 
 pub fn web(route: &mut Router) {
     // 语言包：/lang/zh_CN.js → blessing.i18n = {...}
@@ -25,6 +25,15 @@ pub fn web(route: &mut Router) {
 
     // SPA 契约
     route.get("/api/bootstrap", spa::bootstrap);
+
+    // 角色与衣柜（登录后可读；写接口待 scope 校验）
+    route.get("/api/players", player::list);
+    route.get("/api/players/{name}", player::show);
+    route.get("/api/closet", closet::list);
+    route.get("/api/closet/ids", closet::ids);
+    route.post("/api/closet", closet::add);
+    route.put("/api/closet/{tid}", closet::rename);
+    route.delete("/api/closet/{tid}", closet::remove);
 
     // 纹理原始文件
     route.get("/textures/{hash}", texture::show);

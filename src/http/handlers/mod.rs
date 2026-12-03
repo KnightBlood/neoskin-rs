@@ -2,6 +2,8 @@
 
 pub mod assets;
 pub mod auth;
+pub mod closet;
 pub mod lang;
+pub mod player;
 pub mod spa;
 pub mod texture;

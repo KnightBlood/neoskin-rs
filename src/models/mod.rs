@@ -5,6 +5,7 @@
 //! 四端必须保持逐列一致（尤其 `date_time` 与 `tiny_integer` 的语义），
 //! 让 ORM 按约定推导表名/列名反而容易在方言之间产生偏差。
 
+pub mod closet;
 pub mod option;
 pub mod player;
 pub mod texture;

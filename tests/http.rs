@@ -199,6 +199,115 @@ async fn bootstrap_carries_authenticated_user(app: Application) {
 }
 
 #[laravel::test(app = neoskin_rs::testing::create)]
+async fn api_players_lists_own_roles(app: Application) {
+    // 未登录：Laravel 风格 401，不带 code 字段。
+    let anonymous = app.get("/api/players").await;
+    anonymous.assert_unauthorized();
+    anonymous.assert_json_path("message", json!("Unauthenticated."));
+
+    let (uid, _) = seed_player().await;
+    let login = app
+        .post("/auth/login")
+        .json(json!({ "identification": "steve@example.com", "password": "password" }))
+        .await;
+    login.assert_ok();
+
+    let response = app.get("/api/players").with_cookies_from(&login).await;
+    response.assert_ok();
+    response.assert_json_count(1);
+
+    let payload = response.json();
+    assert_eq!(payload[0]["uid"], json!(uid));
+    assert_eq!(payload[0]["name"], json!("Steve"));
+    assert_eq!(payload[0]["last_modified"], json!("2026-12-01 08:00:00"));
+
+    // 单个角色：自己的可读，别人的是 code 1。
+    let one = app.get("/api/players/Steve").with_cookies_from(&login).await;
+    one.assert_ok();
+    one.assert_json_path("name", json!("Steve"));
+
+    app.get("/api/players/Nobody")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("code", json!(1));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn api_closet_roundtrip(app: Application) {
+    seed_player().await;
+    let login = app
+        .post("/auth/login")
+        .json(json!({ "identification": "steve@example.com", "password": "password" }))
+        .await;
+    login.assert_ok();
+
+    // 空衣柜：分页器仍然是完整结构。
+    let empty = app.get("/api/closet").with_cookies_from(&login).await;
+    empty.assert_ok();
+    empty.assert_json_path("total", json!(0));
+    empty.assert_json_path("current_page", json!(1));
+    empty.assert_json_path("per_page", json!(6));
+    empty.assert_json_path("data", json!([]));
+
+    // 加入衣柜。
+    let added = app
+        .post("/api/closet")
+        .json(json!({ "tid": 1, "name": "我的皮肤" }))
+        .with_cookies_from(&login)
+        .await;
+    added.assert_ok();
+    added.assert_json_path("code", json!(0));
+
+    // 重复加入被拒绝。
+    let again = app
+        .post("/api/closet")
+        .json(json!({ "tid": 1 }))
+        .with_cookies_from(&login)
+        .await;
+    again.assert_json_path("code", json!(1));
+
+    let list = app.get("/api/closet").with_cookies_from(&login).await;
+    list.assert_ok();
+    list.assert_json_path("total", json!(1));
+    list.assert_json_path("data.0.tid", json!(1));
+    list.assert_json_path("data.0.model", json!("default"));
+    list.assert_json_path("data.0.pivot.item_name", json!("我的皮肤"));
+    list.assert_json_path("data.0.upload_at", json!("2026-12-01 08:00:00"));
+
+    // cape 分类里不出现皮肤。
+    let capes = app
+        .get("/api/closet?category=cape")
+        .with_cookies_from(&login)
+        .await;
+    capes.assert_json_path("total", json!(0));
+
+    app.get("/api/closet/ids")
+        .with_cookies_from(&login)
+        .await
+        .assert_json(&json!([1]));
+
+    // 改名后仍在衣柜，最后删除。
+    app.put("/api/closet/1")
+        .json(json!({ "name": "改名后" }))
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+
+    let renamed = app.get("/api/closet").with_cookies_from(&login).await;
+    renamed.assert_json_path("data.0.pivot.item_name", json!("改名后"));
+
+    app.delete("/api/closet/1")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+
+    app.get("/api/closet")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("total", json!(0));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
 async fn me_requires_authentication(app: Application) {
     app.get("/api/user").await.assert_unauthorized();
 }
