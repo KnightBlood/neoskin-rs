@@ -1,7 +1,8 @@
 //! NeoSkin — Laravel for Rust 版本。
 //!
 //! 迁移策略与 Go 侧一致：**保留业务与数据层，替换框架外壳**。
-//! 旧实现完整保存在 `src-legacy-suprnova/`，逐模块对照移植。
+//! 框架为官方 `laravel-rust`（axum + SQLx）；旧框架（suprnova/SeaORM）
+//! 的代码已全部移除，历史实现见 git 历史与 PHP 原版。
 
 pub mod config;
 pub mod console;

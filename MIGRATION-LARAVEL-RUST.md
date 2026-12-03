@@ -1,7 +1,7 @@
 # NeoSkinRS → Laravel for Rust 迁移计划
 
-> 分支：`laravel-migration`（`main` 仍为可运行的 suprnova 版本）
-> 旧实现完整保留在 `src-legacy-suprnova/`，逐模块对照移植。
+> 分支：`laravel-migration`
+> 旧框架（suprnova/SeaORM）的源码已移除，历史实现见 git 历史与 PHP 原版。
 
 ## 1. 为什么不能照搬 Go 的做法
 

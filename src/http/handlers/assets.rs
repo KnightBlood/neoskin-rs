@@ -1,6 +1,6 @@
 //! 静态资源：`/app/*`、`/plugins/*` 直接映射到 `public/`。
 //!
-//! PHP 端由 nginx/Apache 直接吐文件，这里由应用代劳（与旧 suprnova 实现的
+//! PHP 端由 nginx/Apache 直接吐文件，这里由应用代劳（与迁移前的实现
 //! `StaticMiddleware` 行为一致）：只允许 `GET`/`HEAD`、拒绝隐藏文件与
 //! 路径穿越、按扩展名给 Content-Type 与缓存策略。
 //!
