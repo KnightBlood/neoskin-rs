@@ -322,7 +322,9 @@ async fn me_requires_authentication(app: Application) {
 /// scopes 存 JSON 数组文本（Passport 的存储格式）；`revoked` 可选置 1。
 async fn mint_token(uid: i64, scopes: &str, revoked: bool) -> String {
     let expires = "2027-12-31 23:59:59";
-    let jti = format!("test-token-{uid}-{revoked}");
+    // jti 必须唯一：同一用户可能同时持有不同 scope 的 token。
+    let digest = neoskin_rs::support::hash::sha256_hex(scopes.as_bytes());
+    let jti = format!("test-token-{uid}-{revoked}-{}", &digest[..8]);
 
     db::query!(
         "INSERT INTO oauth_access_tokens (id, user_id, client_id, name, scopes, revoked, \
@@ -334,7 +336,7 @@ async fn mint_token(uid: i64, scopes: &str, revoked: bool) -> String {
     .expect("insert token");
 
     let mut claims = serde_json::Map::new();
-    claims.insert("jti".into(), json!(format!("test-token-{uid}-{revoked}")));
+    claims.insert("jti".into(), json!(jti.clone()));
     claims.insert("sub".into(), json!(uid.to_string()));
     claims.insert("aud".into(), json!("1"));
 
@@ -836,4 +838,154 @@ async fn user_score_info_and_sign(app: Application) {
         .json(json!({}))
         .await
         .assert_json_path("code", json!(1));
+}
+
+// ---------------------------------------------------------------------------
+// 玩家角色写接口（换名/材质/删除）
+// ---------------------------------------------------------------------------
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn player_crud_roundtrip(app: Application) {
+    let (uid, _tid) = seed_player().await;
+    let login = login_as_steve(&app).await;
+
+    // 新建：默认 score_per_player = 100。
+    let response = app
+        .post("/api/players")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "Alex_01" }))
+        .await;
+    response.assert_ok();
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.name", json!("Alex_01"));
+    assert_eq!(response.json()["data"]["uid"], json!(uid));
+
+    let user = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(user.score, 900);
+
+    // 重名 → code 1。
+    app.post("/api/players")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "Alex_01" }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    // 改名。
+    let response = app
+        .put("/api/players/Alex_01/name")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "Alex_02" }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.name", json!("Alex_02"));
+
+    // 材质必须先入衣柜。
+    app.post("/api/closet")
+        .with_cookies_from(&login)
+        .json(json!({ "tid": 1 }))
+        .await
+        .assert_json_path("code", json!(0));
+
+    let response = app
+        .put("/api/players/Alex_02/textures")
+        .with_cookies_from(&login)
+        .json(json!({ "skin": 1 }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.tid_skin", json!(1));
+
+    // 清空皮肤。
+    let response = app
+        .delete("/api/players/Alex_02/textures")
+        .with_cookies_from(&login)
+        .json(json!({ "type": ["skin"] }))
+        .await;
+    response.assert_json_path("code", json!(0));
+    response.assert_json_path("data.tid_skin", json!(0));
+
+    // 删除并退还积分。
+    app.delete("/api/players/Alex_02")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("code", json!(0));
+
+    let user = neoskin_rs::models::user::User::find_by_email("steve@example.com")
+        .await
+        .expect("query")
+        .expect("user");
+    assert_eq!(user.score, 1000);
+
+    app.get("/api/players")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("0.name", json!("Steve"));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn player_endpoints_reject_foreign_players(app: Application) {
+    let _ = seed_player().await;
+
+    let other_hash = hash_password("password", Some(4)).expect("hash");
+    db::query!(
+        "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
+         last_sign_at, register_at, verified, verification_token) \
+         VALUES ('other@example.com', 'Other', 10, 0, {other_hash}, '10.0.0.2', 0, 0, \
+                 '2026-12-01 08:00:00', '2026-12-01 08:00:00', 1, '')"
+    )
+    .insert()
+    .await
+    .expect("insert other");
+
+    let login = app
+        .post("/auth/login")
+        .json(json!({ "identification": "other@example.com", "password": "password" }))
+        .await;
+    login.assert_ok();
+
+    // 别人的角色：删除 / 改名 / 材质都拒绝。
+    app.delete("/api/players/Steve")
+        .with_cookies_from(&login)
+        .await
+        .assert_json_path("code", json!(1));
+    app.put("/api/players/Steve/name")
+        .with_cookies_from(&login)
+        .json(json!({ "name": "Stolen" }))
+        .await
+        .assert_json_path("code", json!(1));
+    app.put("/api/players/Steve/textures")
+        .with_cookies_from(&login)
+        .json(json!({ "skin": 1 }))
+        .await
+        .assert_json_path("code", json!(1));
+
+    // 未登录：401。
+    app.post("/api/players")
+        .json(json!({ "name": "Ghost" }))
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn player_endpoints_respect_bearer_scope(app: Application) {
+    let (uid, _) = seed_player().await;
+
+    // 只有 Player.Read：写接口 403。
+    let read_only = mint_token(uid, r#"["Player.Read"]"#, false).await;
+    app.post("/api/players")
+        .token(&read_only)
+        .json(json!({ "name": "Bearer_01" }))
+        .await
+        .assert_status(403);
+
+    // Player.ReadWrite：可以写。
+    let read_write = mint_token(uid, r#"["Player.ReadWrite"]"#, false).await;
+    let response = app
+        .post("/api/players")
+        .token(&read_write)
+        .json(json!({ "name": "Bearer_02" }))
+        .await;
+    response.assert_json_path("code", json!(0));
 }

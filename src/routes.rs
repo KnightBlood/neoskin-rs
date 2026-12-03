@@ -28,7 +28,20 @@ pub fn web(route: &mut Router) {
 
     // 角色与衣柜（登录后可读；写接口待 scope 校验）
     route.get("/api/players", player::list);
-    route.get("/api/players/{name}", player::show);
+    route.get("/api/players/{player}", player::show);
+    route.post("/api/players", player::api_create);
+    route.delete("/api/players/{player}", player::api_destroy);
+    route.put("/api/players/{player}/name", player::api_rename);
+    route.put("/api/players/{player}/textures", player::api_set_textures);
+    route.delete("/api/players/{player}/textures", player::api_clear_textures);
+
+    // 用户中心的角色管理（只认 session）
+    route.get("/user/player/list", player::list);
+    route.post("/user/player", player::web_create);
+    route.delete("/user/player/{player}", player::web_destroy);
+    route.put("/user/player/{player}/name", player::web_rename);
+    route.put("/user/player/{player}/textures", player::web_set_textures);
+    route.delete("/user/player/{player}/textures", player::web_clear_textures);
     route.get("/api/closet", closet::list);
     route.get("/api/closet/ids", closet::ids);
     route.post("/api/closet", closet::add);
