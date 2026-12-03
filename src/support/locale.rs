@@ -102,8 +102,14 @@ mod tests {
 
     #[test]
     fn accepts_accept_language_variants() {
-        assert_eq!(from_accept_language("en-US,en;q=0.9"), Some("en".to_string()));
-        assert_eq!(from_accept_language("zh-TW;q=0.8"), Some("zh_TW".to_string()));
+        assert_eq!(
+            from_accept_language("en-US,en;q=0.9"),
+            Some("en".to_string())
+        );
+        assert_eq!(
+            from_accept_language("zh-TW;q=0.8"),
+            Some("zh_TW".to_string())
+        );
         assert_eq!(from_accept_language("xx-YY"), None);
     }
 
@@ -117,9 +123,18 @@ mod tests {
 
     #[test]
     fn matches_language_prefix_when_region_is_unknown() {
-        assert_eq!(from_accept_language("en-GB,en;q=0.9"), Some("en".to_string()));
-        assert_eq!(from_accept_language("ru-RU,ru;q=0.8"), Some("ru_RU".to_string()));
-        assert_eq!(from_accept_language("es-MX,es;q=0.8"), Some("es_ES".to_string()));
+        assert_eq!(
+            from_accept_language("en-GB,en;q=0.9"),
+            Some("en".to_string())
+        );
+        assert_eq!(
+            from_accept_language("ru-RU,ru;q=0.8"),
+            Some("ru_RU".to_string())
+        );
+        assert_eq!(
+            from_accept_language("es-MX,es;q=0.8"),
+            Some("es_ES".to_string())
+        );
         assert_eq!(from_accept_language("ja-JP"), Some("ja_JP".to_string()));
     }
 

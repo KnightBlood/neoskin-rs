@@ -16,10 +16,7 @@ struct Version {
 fn parse_version(raw: &str) -> Version {
     let text = raw.trim().trim_start_matches(['v', 'V']);
     // `6.0.11_patch`、`1.2.3-beta.1`、`1.2.3+build` 都按前三段数字比较。
-    let text = text
-        .split(['-', '+', '_'])
-        .next()
-        .unwrap_or_default();
+    let text = text.split(['-', '+', '_']).next().unwrap_or_default();
 
     let mut parts = text.split('.');
     let mut next = || -> u64 {

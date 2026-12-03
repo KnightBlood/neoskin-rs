@@ -83,14 +83,22 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
         }
         "password" => {
             let mut errors = Map::new();
-            if let Some(message) =
-                validation::password_message(&locale_code, "current_password", &body.current_password, 6, 32)
-            {
+            if let Some(message) = validation::password_message(
+                &locale_code,
+                "current_password",
+                &body.current_password,
+                6,
+                32,
+            ) {
                 errors.insert("current_password".into(), json!([message]));
             }
-            if let Some(message) =
-                validation::password_message(&locale_code, "new_password", &body.new_password, 8, 32)
-            {
+            if let Some(message) = validation::password_message(
+                &locale_code,
+                "new_password",
+                &body.new_password,
+                8,
+                32,
+            ) {
                 errors.insert("new_password".into(), json!([message]));
             }
             if !errors.is_empty() {
@@ -261,12 +269,11 @@ pub async fn score_info(request: Request) -> laravel::Result<Response> {
         .scalar::<i64>()
         .await?
         .unwrap_or(0);
-    let storage_used = db::query!(
-        "SELECT COALESCE(SUM(size), 0) FROM textures WHERE uploader = {user.uid}"
-    )
-    .scalar::<i64>()
-    .await?
-    .unwrap_or(0);
+    let storage_used =
+        db::query!("SELECT COALESCE(SUM(size), 0) FROM textures WHERE uploader = {user.uid}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
 
     Ok(Json(json!({
         "user": {

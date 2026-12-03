@@ -117,7 +117,8 @@ const PRESET_OFFICIAL: &str = "https://dev.azure.com/blessing-skin/51010f6d-9f99
 repositories/a9ff8df7-6dc3-4ff8-bb22-4871d3a43936/Items?path=%2Fupdate.json";
 const PRESET_OFFICIAL_REGISTRY: &str = "https://bs-plugins.littleservice.cn/registry_{lang}.json";
 const PRESET_PATCH: &str = "https://skin.blessing.dreamcraft.eu.org/update.json";
-const PRESET_PATCH_REGISTRY: &str = "https://plugin.blessing.dreamcraft.eu.org/registry_{lang}.json";
+const PRESET_PATCH_REGISTRY: &str =
+    "https://plugin.blessing.dreamcraft.eu.org/registry_{lang}.json";
 
 fn group_keys(group: &str) -> Option<&'static [&'static str]> {
     match group {
@@ -255,8 +256,12 @@ pub async fn chart(request: Request) -> laravel::Result<Response> {
         let (year, month, day) = storage::civil_from_days(days);
         let key = format!("{year:04}-{month:02}-{day:02}");
         labels.push(json!(storage::weekday_name(days)));
-        user_series.push(json!(registrations.get(&key).and_then(Value::as_i64).unwrap_or(0)));
-        texture_series.push(json!(uploads.get(&key).and_then(Value::as_i64).unwrap_or(0)));
+        user_series.push(json!(
+            registrations.get(&key).and_then(Value::as_i64).unwrap_or(0)
+        ));
+        texture_series.push(json!(
+            uploads.get(&key).and_then(Value::as_i64).unwrap_or(0)
+        ));
     }
 
     let locale_code = locale::resolve(&request, request.session().ok());
@@ -328,7 +333,11 @@ pub async fn status(request: Request) -> laravel::Result<Response> {
 }
 
 /// 读取一组选项；`options` 组的三项按语言分列。
-async fn read_group(group: &str, keys: &[&str], locale_code: &str) -> laravel::Result<Map<String, Value>> {
+async fn read_group(
+    group: &str,
+    keys: &[&str],
+    locale_code: &str,
+) -> laravel::Result<Map<String, Value>> {
     let mut values = Map::new();
     for key in keys {
         let value = if group == "options" && LOCALIZED_KEYS.contains(key) {
@@ -408,7 +417,10 @@ async fn save_group(
     if group == "score"
         && (fields.contains_key("sign_score_from") || fields.contains_key("sign_score_to"))
     {
-        let from = fields.get("sign_score_from").map(text_of).unwrap_or_default();
+        let from = fields
+            .get("sign_score_from")
+            .map(text_of)
+            .unwrap_or_default();
         let to = fields.get("sign_score_to").map(text_of).unwrap_or_default();
         options::set("sign_score", &format!("{from},{to}")).await?;
     }
@@ -432,7 +444,8 @@ async fn apply_update_preset(preset: &str) -> laravel::Result<()> {
 
 /// 保存后的响应（PHP 表单跳转回来提示「设置已保存」，SPA 里是一个包裹式 JSON）。
 fn saved(locale_code: &str, message: Option<String>) -> Response {
-    let message = message.unwrap_or_else(|| i18n::translate(locale_code, "options.option-saved", None));
+    let message =
+        message.unwrap_or_else(|| i18n::translate(locale_code, "options.option-saved", None));
 
     api::success(message, None)
 }
@@ -462,7 +475,11 @@ async fn save_page(group: &str, keys: &[&str], request: &Request) -> laravel::Re
     // PHP `customize` 的 `action=color` 分支：颜色来自 `navbar` / `sidebar` 两个字段。
     if group == "customize" && fields.get("action").map(text_of).as_deref() == Some("color") {
         for (field, key) in [("navbar", "navbar_color"), ("sidebar", "sidebar_color")] {
-            if let Some(value) = fields.get(field).map(text_of).filter(|text| !text.trim().is_empty()) {
+            if let Some(value) = fields
+                .get(field)
+                .map(text_of)
+                .filter(|text| !text.trim().is_empty())
+            {
                 options::set(key, value.trim()).await?;
             }
         }
@@ -531,7 +548,10 @@ pub async fn resource_save(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /api/admin/options/{group}`：共享前端读取一组选项。
-pub async fn options_api_show(Params(group): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn options_api_show(
+    Params(group): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     let Some(keys) = group_keys(&group) else {
         return Ok(not_found());
     };
@@ -546,7 +566,10 @@ pub async fn options_api_show(Params(group): Params<String>, request: Request) -
 }
 
 /// `PUT /api/admin/options/{group}`：共享前端保存一组选项。
-pub async fn options_api_save(Params(group): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn options_api_save(
+    Params(group): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     let Some(keys) = group_keys(&group) else {
         return Ok(not_found());
     };

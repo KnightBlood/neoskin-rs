@@ -13,7 +13,9 @@ use serde_json::{Map, Value, json};
 
 use crate::models::notification::{Communication, Notification};
 use crate::models::user::User;
-use crate::support::{api, communication, hash, i18n, locale, markdown, query, storage, validation};
+use crate::support::{
+    api, communication, hash, i18n, locale, markdown, query, storage, validation,
+};
 
 /// 收件箱默认每页条数（PHP `paginate(20)`；前端契约按 10 请求）。
 const DEFAULT_PER_PAGE: i64 = 10;
@@ -68,7 +70,11 @@ impl Payload {
             return String::new();
         };
 
-        communication::render(&message.editor, message.source.as_deref(), message.blocks.as_deref())
+        communication::render(
+            &message.editor,
+            message.source.as_deref(),
+            message.blocks.as_deref(),
+        )
     }
 
     /// 标题：通信标题优先（PHP `Communications::title()`）。
@@ -324,10 +330,11 @@ pub async fn read(Params(id): Params<String>, request: Request) -> laravel::Resu
 /// Bearer 场景没有 session，`auth::current_user()` 取不到人，所以这里
 /// 先由 token 解析出管理员，再交给同一个发送流程。
 pub async fn send_api(request: Request) -> laravel::Result<Response> {
-    let actor = match crate::support::oauth::authorize(&request, &["Notification.ReadWrite"]).await? {
-        Ok(actor) => actor,
-        Err(response) => return Ok(response),
-    };
+    let actor =
+        match crate::support::oauth::authorize(&request, &["Notification.ReadWrite"]).await? {
+            Ok(actor) => actor,
+            Err(response) => return Ok(response),
+        };
     let Some(admin) = actor.user().await? else {
         return Ok(api::unauthenticated());
     };
@@ -429,7 +436,10 @@ async fn dispatch_send(request: Request, admin: User) -> laravel::Result<Respons
         );
     }
     if receiver == "uid" && uid <= 0 {
-        errors.insert("uid".into(), json!([validation::required(&locale_code, "uid")]));
+        errors.insert(
+            "uid".into(),
+            json!([validation::required(&locale_code, "uid")]),
+        );
     } else if receiver == "uid" && User::find_by_id(uid).await?.is_none() {
         errors.insert(
             "uid".into(),
@@ -510,5 +520,7 @@ async fn dispatch_send(request: Request, admin: User) -> laravel::Result<Respons
 
     // PHP 把结果 flash 进 session 再 302 回后台首页。
     let message = i18n::translate(&locale_code, "admin.notifications.send.success", None);
-    Ok(Redirect::to("/admin").with("sentResult", message).into_response())
+    Ok(Redirect::to("/admin")
+        .with("sentResult", message)
+        .into_response())
 }

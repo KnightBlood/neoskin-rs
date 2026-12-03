@@ -45,7 +45,9 @@ mod tests {
     #[test]
     fn public_dir_hangs_off_base_path() {
         assert_eq!(public_dir(), base_path().join("public"));
-        assert!(app_next_dir("site").ends_with("app-next/site")
-            || app_next_dir("site").ends_with("app-next\\site"));
+        assert!(
+            app_next_dir("site").ends_with("app-next/site")
+                || app_next_dir("site").ends_with("app-next\\site")
+        );
     }
 }

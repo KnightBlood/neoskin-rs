@@ -21,7 +21,10 @@ pub fn configure() -> ApplicationBuilder {
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
-            ("APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+            (
+                "APP_KEY",
+                "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            ),
             ("BCRYPT_ROUNDS", "4"),
             ("CACHE_STORE", "memory"),
             ("MAIL_MAILER", "log"),
@@ -43,12 +46,12 @@ pub fn sample_skin() -> Vec<u8> {
     for y in 0..64u32 {
         for x in 0..64u32 {
             let pixel = match (x / 8, y / 8) {
-                (0, 0) | (1, 0) => Rgba([198, 134, 96, 255]),   // 头（脸）
-                (0, 1) | (1, 1) => Rgba([90, 60, 40, 255]),     // 头（发/后脑）
+                (0, 0) | (1, 0) => Rgba([198, 134, 96, 255]), // 头（脸）
+                (0, 1) | (1, 1) => Rgba([90, 60, 40, 255]),   // 头（发/后脑）
                 (2, 0) | (2, 1) | (3, 0) | (3, 1) => Rgba([60, 110, 200, 255]), // 身体
-                (4, 0) => Rgba([200, 200, 200, 255]),           // 右腿
-                (5, 0) | (5, 1) => Rgba([40, 40, 40, 255]),     // 右臂
-                (4, 1) | (6, 0) => Rgba([230, 180, 40, 255]),   // 左腿 / 左臂
+                (4, 0) => Rgba([200, 200, 200, 255]),         // 右腿
+                (5, 0) | (5, 1) => Rgba([40, 40, 40, 255]),   // 右臂
+                (4, 1) | (6, 0) => Rgba([230, 180, 40, 255]), // 左腿 / 左臂
                 _ => Rgba([0, 0, 0, 0]),
             };
             skin.put_pixel(x, y, pixel);

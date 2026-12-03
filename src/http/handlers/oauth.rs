@@ -47,7 +47,10 @@ fn redirect_allowed(registered: &str, target: &str) -> bool {
             .any(|candidate| candidate == target)
 }
 
-fn expired_at(value: Option<laravel::time::civil::DateTime>, now: laravel::time::civil::DateTime) -> bool {
+fn expired_at(
+    value: Option<laravel::time::civil::DateTime>,
+    now: laravel::time::civil::DateTime,
+) -> bool {
     value.is_none_or(|value| value <= now)
 }
 
@@ -57,11 +60,13 @@ async fn known_scope(name: &str) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    Ok(db::query!("SELECT COUNT(*) FROM scopes WHERE name = {name}")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0)
-        > 0)
+    Ok(
+        db::query!("SELECT COUNT(*) FROM scopes WHERE name = {name}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0)
+            > 0,
+    )
 }
 
 /// `GET /oauth/scopes`：`[{id, description}]`（description 是语言包 key）。
@@ -147,7 +152,10 @@ pub async fn store_client(request: Request) -> laravel::Result<Response> {
 
     let mut errors = Map::new();
     if name.is_empty() {
-        errors.insert("name".into(), json!([validation::required(&locale_code, "name")]));
+        errors.insert(
+            "name".into(),
+            json!([validation::required(&locale_code, "name")]),
+        );
     }
     if redirect.is_empty() {
         errors.insert(
@@ -193,7 +201,10 @@ async fn owned_client(request: &Request, id: i64) -> laravel::Result<Result<Clie
 }
 
 /// `PUT /oauth/clients/{client_id}`：改名 / 改回调地址（未给的字段保持原值）。
-pub async fn update_client(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn update_client(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     let Ok(id) = id.parse::<i64>() else {
         return Ok(not_found());
     };
@@ -223,7 +234,10 @@ pub async fn update_client(Params(id): Params<String>, request: Request) -> lara
 }
 
 /// `DELETE /oauth/clients/{client_id}`：删除客户端（204）。
-pub async fn delete_client(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn delete_client(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     let Ok(id) = id.parse::<i64>() else {
         return Ok(not_found());
     };
@@ -445,16 +459,16 @@ pub async fn token(request: Request) -> laravel::Result<Response> {
         "authorization_code" => token_from_code(&request, &body).await,
         "refresh_token" => token_from_refresh(&body).await,
         "client_credentials" => token_from_client_credentials(&request, &body).await,
-        _ => Ok(
-            Json(json!({ "error": "unsupported_grant_type" }))
-                .into_response()
-                .with_status(400),
-        ),
+        _ => Ok(Json(json!({ "error": "unsupported_grant_type" }))
+            .into_response()
+            .with_status(400)),
     }
 }
 
 fn bad_grant(error: &str) -> Response {
-    Json(json!({ "error": error })).into_response().with_status(400)
+    Json(json!({ "error": error }))
+        .into_response()
+        .with_status(400)
 }
 
 /// `Authorization: Basic base64(client_id:client_secret)`。
@@ -672,7 +686,10 @@ async fn revoke_for_user(request: &Request, id: &str) -> laravel::Result<Respons
 }
 
 /// `DELETE /oauth/tokens/{token_id}`。
-pub async fn delete_token(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn delete_token(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     revoke_for_user(&request, &id).await
 }
 

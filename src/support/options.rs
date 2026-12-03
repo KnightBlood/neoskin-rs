@@ -146,16 +146,15 @@ fn parse_leading_int(value: &str) -> i64 {
 
 /// 写入/更新一个选项（PHP `Option::set`）。
 pub async fn set(name: &str, value: &str) -> laravel::Result<()> {
-    let affected = db::query!("UPDATE options SET option_value = {value} WHERE option_name = {name}")
-        .update()
-        .await?;
+    let affected =
+        db::query!("UPDATE options SET option_value = {value} WHERE option_name = {name}")
+            .update()
+            .await?;
 
     if affected == 0 {
-        db::query!(
-            "INSERT INTO options (option_name, option_value) VALUES ({name}, {value})"
-        )
-        .insert()
-        .await?;
+        db::query!("INSERT INTO options (option_name, option_value) VALUES ({name}, {value})")
+            .insert()
+            .await?;
     }
 
     Ok(())

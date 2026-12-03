@@ -90,12 +90,7 @@ impl LanguageLine {
         Self::query().filter(col("id").eq(id)).first().await
     }
 
-    pub async fn create(
-        group: &str,
-        key: &str,
-        text: &str,
-        now: DateTime,
-    ) -> laravel::Result<()> {
+    pub async fn create(group: &str, key: &str, text: &str, now: DateTime) -> laravel::Result<()> {
         db::table("language_lines")
             .insert(db::values! {
                 group: group.to_string(),

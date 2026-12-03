@@ -17,8 +17,8 @@ use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::models::communication::{
-    ANNOUNCEMENT, BOTH, Communication, DRAFT, Draft, MESSAGE, PUBLISHED,
-    audience_text, audience_value,
+    ANNOUNCEMENT, BOTH, Communication, DRAFT, Draft, MESSAGE, PUBLISHED, audience_text,
+    audience_value,
 };
 use crate::models::user::User;
 use crate::support::api::require_admin;
@@ -153,12 +153,21 @@ pub async fn editor_api(Params(id): Params<String>, request: Request) -> laravel
 }
 
 /// 校验 `blocks` 数组（PHP `blocks|max:80` + 每块的规则）。
-fn validate_blocks(value: &Value, locale_code: &str, errors: &mut Map<String, Value>) -> Option<String> {
+fn validate_blocks(
+    value: &Value,
+    locale_code: &str,
+    errors: &mut Map<String, Value>,
+) -> Option<String> {
     let items = value.as_array()?;
     if items.len() > communication::MAX_BLOCKS {
         errors.insert(
             "blocks".into(),
-            json!([validation::message(locale_code, "max.array", "blocks", &[("max", "80")])]),
+            json!([validation::message(
+                locale_code,
+                "max.array",
+                "blocks",
+                &[("max", "80")]
+            )]),
         );
 
         return None;
@@ -173,7 +182,10 @@ fn validate_blocks(value: &Value, locale_code: &str, errors: &mut Map<String, Va
 
             return None;
         };
-        let kind = object.get("type").and_then(Value::as_str).unwrap_or_default();
+        let kind = object
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !matches!(kind, "text" | "heading" | "alert" | "collapse" | "divider") {
             errors.insert(
                 format!("blocks.{index}.type"),
@@ -245,7 +257,10 @@ struct Form {
     publish: bool,
 }
 
-async fn parse_form(request: &Request, locale_code: &str) -> laravel::Result<Result<Form, Response>> {
+async fn parse_form(
+    request: &Request,
+    locale_code: &str,
+) -> laravel::Result<Result<Form, Response>> {
     let body: Value = request.parse()?;
     let mut errors = Map::new();
 
@@ -270,7 +285,10 @@ async fn parse_form(request: &Request, locale_code: &str) -> laravel::Result<Res
 
     let title = text_of(&body, "title").trim().to_string();
     if title.is_empty() {
-        errors.insert("title".into(), json!([validation::required(locale_code, "title")]));
+        errors.insert(
+            "title".into(),
+            json!([validation::required(locale_code, "title")]),
+        );
     } else if title.chars().count() > 100 {
         errors.insert(
             "title".into(),
@@ -280,7 +298,10 @@ async fn parse_form(request: &Request, locale_code: &str) -> laravel::Result<Res
 
     let kind = text_of(&body, "kind");
     if !matches!(kind.as_str(), ANNOUNCEMENT | MESSAGE | BOTH) {
-        errors.insert("kind".into(), json!([validation::message(locale_code, "in", "kind", &[])]));
+        errors.insert(
+            "kind".into(),
+            json!([validation::message(locale_code, "in", "kind", &[])]),
+        );
     }
 
     let editor = text_of(&body, "editor");
@@ -323,7 +344,10 @@ async fn parse_form(request: &Request, locale_code: &str) -> laravel::Result<Res
     if receiver == "uid" {
         match uid {
             None => {
-                errors.insert("uid".into(), json!([validation::required(locale_code, "uid")]));
+                errors.insert(
+                    "uid".into(),
+                    json!([validation::required(locale_code, "uid")]),
+                );
             }
             Some(uid) if User::find_by_id(uid).await?.is_none() => {
                 errors.insert(
@@ -342,7 +366,10 @@ async fn parse_form(request: &Request, locale_code: &str) -> laravel::Result<Res
     if receiver == "email" {
         match &email {
             None => {
-                errors.insert("email".into(), json!([validation::required(locale_code, "email")]));
+                errors.insert(
+                    "email".into(),
+                    json!([validation::required(locale_code, "email")]),
+                );
             }
             Some(email) if User::find_by_email(email).await?.is_none() => {
                 errors.insert(
@@ -438,11 +465,7 @@ fn row_of(id: i64, draft: &Draft) -> Communication {
 
 /// 通知载荷（PHP `Communications::payload()`）。
 fn payload(row: &Communication) -> String {
-    let content = communication::render(
-        &row.editor,
-        row.source.as_deref(),
-        row.blocks.as_deref(),
-    );
+    let content = communication::render(&row.editor, row.source.as_deref(), row.blocks.as_deref());
 
     json!({
         "title": row.title,
@@ -529,14 +552,18 @@ async fn save_announcement(
 }
 
 /// PHP `Communications::save()`。
-async fn save(form: &Form, existing: Option<&Communication>, author: i64) -> laravel::Result<Communication> {
+async fn save(
+    form: &Form,
+    existing: Option<&Communication>,
+    author: i64,
+) -> laravel::Result<Communication> {
     if form.kind == ANNOUNCEMENT {
         return save_announcement(form, author, None).await;
     }
 
     let was_published = existing.is_some_and(|row| row.status == PUBLISHED);
-    let was_inbox = was_published
-        && existing.is_some_and(|row| matches!(row.kind.as_str(), MESSAGE | BOTH));
+    let was_inbox =
+        was_published && existing.is_some_and(|row| matches!(row.kind.as_str(), MESSAGE | BOTH));
     // 已发布内容的受众保持不变。
     let audience = existing
         .filter(|row| row.status == PUBLISHED)
@@ -544,8 +571,7 @@ async fn save(form: &Form, existing: Option<&Communication>, author: i64) -> lar
 
     let mut draft = form.draft(author, audience);
     // 首次进入「已发布 + 站内信」，或从非站内信切换到站内信时新建投递批次。
-    let start_delivery =
-        form.publish && matches!(form.kind.as_str(), MESSAGE | BOTH) && !was_inbox;
+    let start_delivery = form.publish && matches!(form.kind.as_str(), MESSAGE | BOTH) && !was_inbox;
     if start_delivery {
         draft.delivery_token = Some(hash::random_hex(16));
     } else if let Some(row) = existing {
@@ -667,7 +693,11 @@ pub async fn preview(request: Request) -> laravel::Result<Response> {
 
     let body: Value = request.parse()?;
     let editor = text_of(&body, "editor");
-    let editor = if editor == "blocks" { "blocks" } else { "source" };
+    let editor = if editor == "blocks" {
+        "blocks"
+    } else {
+        "source"
+    };
     let source = text_of(&body, "source");
     let blocks = if editor == "blocks" {
         // 前端可能发 `blocks_json`（字符串）或 `blocks`（数组）。

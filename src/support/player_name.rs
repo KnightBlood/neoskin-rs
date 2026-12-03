@@ -85,7 +85,10 @@ pub(crate) fn custom_pattern_matches(pattern: &str, name: &str) -> bool {
         .dot_matches_new_line(flags.contains('s'))
         .multi_line(flags.contains('m'));
 
-    builder.build().map(|regex| regex.is_match(name)).unwrap_or(false)
+    builder
+        .build()
+        .map(|regex| regex.is_match(name))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

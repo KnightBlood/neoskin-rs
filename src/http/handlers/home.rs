@@ -48,9 +48,7 @@ fn copyright(prefer: i64) -> &'static str {
 
 /// `GET /.well-known/change-password`：一次性密码管理跳转。
 pub async fn change_password() -> laravel::Result<Response> {
-    Ok(
-        laravel::http::Redirect::to("/user/profile")
-            .into_response()
-            .with_status(302),
-    )
+    Ok(laravel::http::Redirect::to("/user/profile")
+        .into_response()
+        .with_status(302))
 }

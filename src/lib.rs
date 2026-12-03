@@ -14,8 +14,8 @@ pub mod support;
 /// 测试装配（`tests/` 使用）。
 pub mod testing;
 
-use laravel::foundation::ApplicationBuilder;
 use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
 
 /// 装配应用：配置段、迁移、路由与健康检查。
 pub fn configure() -> ApplicationBuilder {
@@ -36,9 +36,7 @@ pub fn configure() -> ApplicationBuilder {
             crate::support::app::set_from_config(config);
         })
         .with_routing(|routing, _| {
-            routing
-                .web(routes::web)
-                .health("/__neoskin/health");
+            routing.web(routes::web).health("/__neoskin/health");
         })
         // 管理端可以改写 `language_lines`，而 PHP 的 `trans()` 每次都会读覆盖项。
         // Rust 侧的翻译是同步函数，因此把「读库」放在请求入口，重建进程内缓存。

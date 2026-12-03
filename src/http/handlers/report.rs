@@ -73,7 +73,10 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
 
     let mut errors = Map::new();
     if tid.unwrap_or(0) <= 0 {
-        errors.insert("tid".into(), json!([validation::required(&locale_code, "tid")]));
+        errors.insert(
+            "tid".into(),
+            json!([validation::required(&locale_code, "tid")]),
+        );
     }
     if reason.is_empty() {
         errors.insert(
@@ -108,7 +111,14 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
         ));
     }
 
-    Report::create(tid, texture.uploader, user.uid, &reason, storage::now_datetime()).await?;
+    Report::create(
+        tid,
+        texture.uploader,
+        user.uid,
+        &reason,
+        storage::now_datetime(),
+    )
+    .await?;
     add_score(user.uid, modification).await?;
 
     Ok(api::success(
@@ -151,13 +161,8 @@ async fn manage(request: &Request) -> laravel::Result<Response> {
     let page = query::page(request, 1);
     let (text, pattern) = query::keyword(request);
     let total = Report::count_managed(&text, &pattern).await?;
-    let rows = Report::page_managed(
-        &text,
-        &pattern,
-        ADMIN_PER_PAGE,
-        (page - 1) * ADMIN_PER_PAGE,
-    )
-    .await?;
+    let rows =
+        Report::page_managed(&text, &pattern, ADMIN_PER_PAGE, (page - 1) * ADMIN_PER_PAGE).await?;
     let data = rows.iter().map(|row| row.to_json()).collect();
 
     Ok(Json(api::paginate(request, data, total, page, ADMIN_PER_PAGE)).into_response())
@@ -234,18 +239,20 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
         }
         Report::set_status(current.id, report::REJECTED).await?;
 
-        return Ok(api::success(success, Some(json!({ "status": report::REJECTED }))));
+        return Ok(api::success(
+            success,
+            Some(json!({ "status": report::REJECTED })),
+        ));
     }
 
     if action == "delete" {
         match Texture::find_by_id(current.tid).await? {
             Some(texture) => {
-                let remaining = db::query!(
-                    "SELECT COUNT(*) FROM textures WHERE hash = {texture.hash}"
-                )
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0);
+                let remaining =
+                    db::query!("SELECT COUNT(*) FROM textures WHERE hash = {texture.hash}")
+                        .scalar::<i64>()
+                        .await?
+                        .unwrap_or(0);
                 if remaining <= 1 {
                     let _ = storage::delete(&texture.hash);
                 }
@@ -291,7 +298,10 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
     give_award(&current).await?;
     Report::set_status(current.id, report::RESOLVED).await?;
 
-    Ok(api::success(success, Some(json!({ "status": report::RESOLVED }))))
+    Ok(api::success(
+        success,
+        Some(json!({ "status": report::RESOLVED })),
+    ))
 }
 
 fn parse_id(Params(id): Params<String>) -> Option<i64> {

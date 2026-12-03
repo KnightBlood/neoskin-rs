@@ -75,7 +75,9 @@ pub async fn verify(session: &Session, input: &str) -> bool {
 }
 
 pub fn is_recaptcha_enabled(secret: Option<&str>) -> bool {
-    secret.map(|value| !value.trim().is_empty()).unwrap_or(false)
+    secret
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
 }
 
 /// 渲染一个简单的 SVG 验证码（浏览器 `<img>` 可直接显示）。

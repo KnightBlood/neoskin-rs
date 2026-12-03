@@ -17,8 +17,11 @@ fn datetime_seconds(value: laravel::time::civil::DateTime) -> i64 {
     let date = value.date();
     let time = value.time();
 
-    storage::days_from_civil(i64::from(date.year()), i64::from(date.month()), i64::from(date.day()))
-        * 86_400
+    storage::days_from_civil(
+        i64::from(date.year()),
+        i64::from(date.month()),
+        i64::from(date.day()),
+    ) * 86_400
         + i64::from(time.hour()) * 3_600
         + i64::from(time.minute()) * 60
         + i64::from(time.second())
@@ -152,9 +155,11 @@ fn avatar_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<R
         .or_else(|| skin::fallback(three_d).map(|fallback| skin::resize_square(&fallback, size)));
 
     match image {
-        Some(image) => Ok(png_response(
-            skin::encode_png(&image).map_err(|error| laravel::Error::msg(format!("PNG 编码失败: {error}")))?,
-        )),
+        Some(image) => {
+            Ok(png_response(skin::encode_png(&image).map_err(|error| {
+                laravel::Error::msg(format!("PNG 编码失败: {error}"))
+            })?))
+        }
         None => Err(laravel::abort(404)),
     }
 }
@@ -240,9 +245,9 @@ fn preview_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<
         skin::skin_preview(&source, 12, texture.is_slim())
     };
 
-    Ok(png_response(
-        skin::encode_png(&image).map_err(|error| laravel::Error::msg(format!("PNG 编码失败: {error}")))?,
-    ))
+    Ok(png_response(skin::encode_png(&image).map_err(|error| {
+        laravel::Error::msg(format!("PNG 编码失败: {error}"))
+    })?))
 }
 
 /// GET `/preview/{texture}`：按纹理 ID。

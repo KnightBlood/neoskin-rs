@@ -121,7 +121,10 @@ mod tests {
 
     #[test]
     fn keeps_hashed_assets_longer() {
-        assert_eq!(cache_for("js/app.a1b2c3d4.js"), "public, max-age=31536000, immutable");
+        assert_eq!(
+            cache_for("js/app.a1b2c3d4.js"),
+            "public, max-age=31536000, immutable"
+        );
         assert_eq!(cache_for("js/app.js"), "public, max-age=3600");
     }
 }

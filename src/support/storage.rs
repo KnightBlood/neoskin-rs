@@ -226,12 +226,16 @@ mod tests {
         assert_eq!(super::weekday_name(0), "Thursday");
         assert_eq!(super::weekday_name(1), "Friday");
         // 2026-12-01 是星期二。
-        assert_eq!(super::weekday_name(super::days_from_civil(2026, 12, 1)), "Tuesday");
+        assert_eq!(
+            super::weekday_name(super::days_from_civil(2026, 12, 1)),
+            "Tuesday"
+        );
     }
 
     #[test]
     fn formats_php_datetime() {
-        let value = laravel::time::civil::DateTime::new(2026, 12, 1, 8, 30, 0, 0).expect("datetime");
+        let value =
+            laravel::time::civil::DateTime::new(2026, 12, 1, 8, 30, 0, 0).expect("datetime");
 
         assert_eq!(datetime_string(value), "2026-12-01 08:30:00");
     }

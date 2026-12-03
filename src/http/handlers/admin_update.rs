@@ -141,10 +141,7 @@ pub async fn download(request: Request) -> laravel::Result<Response> {
         }
     };
 
-    let can_update = semver::satisfies(
-        remote.latest(),
-        &format!(">{}", crate::console::VERSION),
-    );
+    let can_update = semver::satisfies(remote.latest(), &format!(">{}", crate::console::VERSION));
     if !can_update {
         return Ok(api::failure(
             i18n::translate(&locale_code, "admin.update.info.up-to-date", None),
@@ -234,7 +231,11 @@ async fn download_to_temp(url: &str) -> Result<std::path::PathBuf, String> {
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client.get(url).send().await.map_err(|error| error.to_string())?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
     let status = response.status();
     if !status.is_success() {
         return Err(status.as_u16().to_string());
@@ -307,7 +308,10 @@ pub async fn install(request: Request) -> laravel::Result<Response> {
     let pending = pending_of(&request);
     let mut id = text_of(&body, "id").trim().to_lowercase();
     // SPA 只拿得到 `package.id`；缺省时用会话里的待安装包。
-    if id.is_empty() && wants_json && let Some(pending) = &pending {
+    if id.is_empty()
+        && wants_json
+        && let Some(pending) = &pending
+    {
         id = pending.id.clone();
     }
 

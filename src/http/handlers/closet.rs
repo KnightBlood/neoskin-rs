@@ -48,8 +48,10 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
     let tids: Vec<i64> = items.iter().map(|item| item.texture_tid).collect();
     let textures = Texture::find_many(&tids).await?;
 
-    let mut by_tid: std::collections::HashMap<i64, Texture> =
-        textures.into_iter().map(|texture| (texture.tid, texture)).collect();
+    let mut by_tid: std::collections::HashMap<i64, Texture> = textures
+        .into_iter()
+        .map(|texture| (texture.tid, texture))
+        .collect();
 
     let mut rows: Vec<(Texture, Option<String>)> = Vec::with_capacity(items.len());
     for item in items {
@@ -155,11 +157,9 @@ pub async fn remove(Params(tid): Params<String>, request: Request) -> laravel::R
     };
 
     let uid = actor.uid();
-    laravel::db::query!(
-        "DELETE FROM user_closet WHERE user_uid = {uid} AND texture_tid = {tid}"
-    )
-    .delete()
-    .await?;
+    laravel::db::query!("DELETE FROM user_closet WHERE user_uid = {uid} AND texture_tid = {tid}")
+        .delete()
+        .await?;
 
     Ok(api::success("", None))
 }

@@ -34,7 +34,11 @@ fn database(env: &Env) -> Database {
 
 /// 由 URL scheme 推断框架的连接名。
 fn name_for_url(url: &str) -> String {
-    let scheme = url.split(':').next().unwrap_or("sqlite").to_ascii_lowercase();
+    let scheme = url
+        .split(':')
+        .next()
+        .unwrap_or("sqlite")
+        .to_ascii_lowercase();
 
     match scheme.as_str() {
         "postgres" | "postgresql" => "pgsql".to_string(),
@@ -141,7 +145,11 @@ fn build(scheme: &str, env: &Env, port: &str, user: &str, database: &str) -> Str
     let credentials = if password.is_empty() {
         percent_encode(&username)
     } else {
-        format!("{}:{}", percent_encode(&username), percent_encode(&password))
+        format!(
+            "{}:{}",
+            percent_encode(&username),
+            percent_encode(&password)
+        )
     };
 
     format!("{scheme}://{credentials}@{host}:{port}/{database}")

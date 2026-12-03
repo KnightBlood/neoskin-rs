@@ -190,7 +190,11 @@ async fn transfer(player: &Player, request: &Request) -> laravel::Result<Respons
     params.insert("player".into(), json!(player.name));
     params.insert("user".into(), json!(owner.nickname));
 
-    Ok(success(&locale_code, "admin.players.owner.success", &params))
+    Ok(success(
+        &locale_code,
+        "admin.players.owner.success",
+        &params,
+    ))
 }
 
 async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Response> {
@@ -216,7 +220,11 @@ async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Resp
         params.insert("tid".into(), json!(tid));
 
         return Ok(api::failure(
-            i18n::translate(&locale_code, "admin.players.textures.non-existent", Some(&params)),
+            i18n::translate(
+                &locale_code,
+                "admin.players.textures.non-existent",
+                Some(&params),
+            ),
             1,
         ));
     }
@@ -236,7 +244,11 @@ async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Resp
     let mut params = Map::new();
     params.insert("player".into(), json!(player.name));
 
-    Ok(success(&locale_code, "admin.players.textures.success", &params))
+    Ok(success(
+        &locale_code,
+        "admin.players.textures.success",
+        &params,
+    ))
 }
 
 async fn destroy(player: &Player, request: &Request) -> laravel::Result<Response> {
@@ -434,7 +446,10 @@ pub async fn closet_web(Params(id): Params<String>, request: Request) -> laravel
 }
 
 /// `POST /admin/closet/{user}`。
-pub async fn closet_add_web(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn closet_add_web(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match closet_user(&request, parse_id(&id), None).await? {
         Ok((_admin, target)) => closet_add(&target, &request).await,
         Err(response) => Ok(response),
@@ -461,7 +476,10 @@ pub async fn closet_api(Params(id): Params<String>, request: Request) -> laravel
 }
 
 /// `POST /api/admin/closet/{user}`。
-pub async fn closet_add_api(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+pub async fn closet_add_api(
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
     match closet_user(&request, parse_id(&id), Some(&SCOPES_CLOSET_WRITE)).await? {
         Ok((_admin, target)) => closet_add(&target, &request).await,
         Err(response) => Ok(response),
