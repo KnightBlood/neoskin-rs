@@ -5,7 +5,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_players, admin_users, assets, auth, closet, home, lang, notification, oauth,
+    admin, admin_communications, admin_i18n, admin_players, admin_users, assets, auth, closet, home, lang, notification,
+    oauth,
     player, report, skinlib, spa, texture, user,
 };
 
@@ -169,6 +170,25 @@ pub fn web(route: &mut Router) {
     route.put("/api/admin/players/{player}/textures", admin_players::texture_api);
     route.delete("/api/admin/players/{player}", admin_players::delete_api);
 
+    // 管理端：公告与站内信
+    route.get("/admin/communications", admin_communications::page);
+    route.get("/api/admin/communications", admin_communications::list_api);
+    route.get(
+        "/api/admin/communications/{communication}",
+        admin_communications::editor_api,
+    );
+    route.post("/admin/communications", admin_communications::store);
+    route.put(
+        "/admin/communications/{communication}",
+        admin_communications::update,
+    );
+    route.post(
+        "/admin/communications/{communication}/withdraw",
+        admin_communications::withdraw,
+    );
+    route.post("/admin/communications/preview", admin_communications::preview);
+    route.post("/admin/communications/import", admin_communications::import);
+
     // 管理端：衣柜管理
     route.get("/admin/closet/{user}", admin_players::closet_web);
     route.post("/admin/closet/{user}", admin_players::closet_add_web);
@@ -176,6 +196,13 @@ pub fn web(route: &mut Router) {
     route.get("/api/admin/closet/{user}", admin_players::closet_api);
     route.post("/api/admin/closet/{user}", admin_players::closet_add_api);
     route.delete("/api/admin/closet/{user}", admin_players::closet_remove_api);
+
+    // 管理端：翻译（language_lines 覆盖项）
+    route.get("/admin/i18n", admin_i18n::page);
+    route.get("/admin/i18n/list", admin_i18n::list);
+    route.post("/admin/i18n", admin_i18n::create);
+    route.put("/admin/i18n/{line}", admin_i18n::update);
+    route.delete("/admin/i18n/{line}", admin_i18n::delete);
 
     // OAuth2（Passport 13 的 JSON API）
     route.get("/oauth/scopes", oauth::scopes);

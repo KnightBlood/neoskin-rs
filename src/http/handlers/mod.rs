@@ -1,6 +1,8 @@
 //! 处理器按业务域拆分。
 
 pub mod admin;
+pub mod admin_communications;
+pub mod admin_i18n;
 pub mod admin_players;
 pub mod admin_users;
 pub mod assets;
