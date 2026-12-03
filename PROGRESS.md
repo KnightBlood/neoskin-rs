@@ -4,6 +4,17 @@
 > 最后更新：2026-11-06。
 > 目标：Rust 1.94+ / Suprnova v4.6.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
+> **分支说明**：以下内容描述 `main` 上的 suprnova 实现。`laravel-migration` 分支上的
+> laravel-rust 迁移进度见 `MIGRATION-LARAVEL-RUST.md`（当前：一期完成、二期认证链路完成）。
+
+## 0. laravel-rust 迁移（`laravel-migration` 分支）
+
+- 一期完成：骨架、17 表迁移、`neoskin:install`、语言包、纹理/头像/预览、静态资源、SPA 壳 + 契约 v1。
+- 二期进行中：会话登录/登出、CSRF、remember cookie、注册、验证码已完成；
+  Bearer token、`/api/players`、`/api/closet`、skinlib、OAuth2 待做。
+- 验证：`cargo test --lib` 39 passed；`cargo test --test http` 11 passed。
+- 提交策略：只提交本地 `laravel-migration` 分支，**整套迁移完成后再统一推送**。
+
 ## 1. 总览
 
 | 指标 | 数值 |

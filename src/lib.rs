@@ -3,20 +3,33 @@
 //! 迁移策略与 Go 侧一致：**保留业务与数据层，替换框架外壳**。
 //! 旧实现完整保存在 `src-legacy-suprnova/`，逐模块对照移植。
 
+pub mod config;
+pub mod console;
 pub mod http;
+pub mod models;
 pub mod routes;
 pub mod support;
+
+/// 测试装配（`tests/` 使用）。
+pub mod testing;
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::Application;
 
-/// 装配应用：路由、健康检查、后续的数据库/会话/校验。
+/// 装配应用：配置段、迁移、路由与健康检查。
 pub fn configure() -> ApplicationBuilder {
-    Application::configure().with_routing(|routing, _| {
-        routing
-            .web(routes::web)
-            .health("/__neoskin/health");
-    })
+    Application::configure()
+        // 本 crate 的 lib 名是 `neoskin_rs`（不是默认的 `app`），
+        // 需要显式让命令发现器扫描它，否则 `#[command]` 不会被注册。
+        .with_commands(|commands, _| {
+            commands.discover("neoskin_rs");
+        })
+        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_routing(|routing, _| {
+            routing
+                .web(routes::web)
+                .health("/__neoskin/health");
+        })
 }
 
 /// 创建应用实例（测试用）。

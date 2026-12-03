@@ -1,10 +1,46 @@
 //! 路由表。与 PHP 的 `routes/web.php` 一一对应，分批移植。
+//!
+//! 当前批次：语言包、SPA 壳与静态资源、认证、纹理服务。
 
 use laravel::prelude::*;
 
-use crate::http::handlers::lang;
+use crate::http::handlers::{assets, auth, lang, spa, texture};
 
 pub fn web(route: &mut Router) {
     // 语言包：/lang/zh_CN.js → blessing.i18n = {...}
     route.get("/lang/{file}", lang::show);
+
+    // SPA 壳与静态产物
+    route.get("/app-next/{mode}", spa::shell);
+    route.get("/app-next/{mode}/{*path}", spa::shell_path);
+    route.get("/app/{*path}", assets::app_asset);
+    route.get("/plugins/{*path}", assets::plugin_asset);
+
+    // 认证
+    route.post("/auth/login", auth::login);
+    route.post("/auth/register", auth::register);
+    route.post("/auth/logout", auth::logout);
+    route.get("/auth/captcha", auth::captcha_image);
+    route.get("/api/user", auth::me);
+
+    // SPA 契约
+    route.get("/api/bootstrap", spa::bootstrap);
+
+    // 纹理原始文件
+    route.get("/textures/{hash}", texture::show);
+    route.get("/csl/textures/{hash}", texture::show);
+    route.get("/raw/{tid}", texture::raw);
+
+    // 头像
+    route.get("/avatar/{texture}", texture::avatar_by_texture);
+    route.get("/avatar/hash/{hash}", texture::avatar_by_hash);
+    route.get("/avatar/player/{name}", texture::avatar_by_player);
+    route.get("/avatar/user/{uid}", texture::avatar_by_user);
+
+    // 预览
+    route.get("/preview/{texture}", texture::preview);
+    route.get("/preview/hash/{hash}", texture::preview_by_hash);
+
+    // CustomSkinAPI：/{player}（放在最后声明，语义上等价于 PHP 的兜底路由）
+    route.get("/{player}", texture::player_json);
 }

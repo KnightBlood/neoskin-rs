@@ -28,6 +28,7 @@
 
 # Browser E2E deps
 /tests/browser/node_modules/
+/legacy-tests/browser/node_modules/
 
 # 迁移期：旧框架实现只作参照，不参与编译。
 /src-legacy-suprnova

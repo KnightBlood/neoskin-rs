@@ -1,3 +1,16 @@
-//! 框架无关的支撑模块（翻译、哈希、渲染等），从旧实现逐模块移植。
+//! 框架无关的支撑模块（翻译、选项、存储、渲染），从旧实现逐模块移植。
 
+pub mod auth;
+pub mod captcha;
+pub mod hash;
 pub mod i18n;
+pub mod locale;
+pub mod login_fails;
+pub mod options;
+pub mod paths;
+pub mod player_name;
+pub mod remember;
+pub mod skin;
+pub mod skin3d;
+pub mod storage;
+pub mod validation;
