@@ -32,6 +32,9 @@ sha2 = "0.11"
 hmac = "0.13"
 hex = "0.4"
 rand = "0.10"
+# OAuth2（Passport 兼容）：RS256 签发/校验 access token 的 RSA 密钥与 JWT。
+rsa = { version = "0.9", features = ["sha2"] }
+base64 = "0.22"
 regex = "1"
 # reCAPTCHA 校验（未配置 sitekey/secretkey 时不发请求）。
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }

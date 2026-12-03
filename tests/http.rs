@@ -312,6 +312,82 @@ async fn me_requires_authentication(app: Application) {
     app.get("/api/user").await.assert_unauthorized();
 }
 
+// ---------------------------------------------------------------------------
+// Bearer token（Passport 兼容）
+// ---------------------------------------------------------------------------
+
+/// 直接往 `oauth_access_tokens` 插一行，并用进程密钥签出对应 JWT。
+///
+/// scopes 存 JSON 数组文本（Passport 的存储格式）；`revoked` 可选置 1。
+async fn mint_token(uid: i64, scopes: &str, revoked: bool) -> String {
+    let expires = "2027-12-31 23:59:59";
+    let jti = format!("test-token-{uid}-{revoked}");
+
+    db::query!(
+        "INSERT INTO oauth_access_tokens (id, user_id, client_id, name, scopes, revoked, \
+         created_at, updated_at, expires_at) \
+         VALUES ({jti}, {uid}, 1, 'integration-test', {scopes}, {revoked}, {expires}, {expires}, {expires})"
+    )
+    .insert()
+    .await
+    .expect("insert token");
+
+    let mut claims = serde_json::Map::new();
+    claims.insert("jti".into(), json!(format!("test-token-{uid}-{revoked}")));
+    claims.insert("sub".into(), json!(uid.to_string()));
+    claims.insert("aud".into(), json!("1"));
+
+    neoskin_rs::support::oauth::sign_rs256(&claims).expect("sign jwt")
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn bearer_token_grants_api_access(app: Application) {
+    let (uid, _) = seed_player().await;
+    let jwt = mint_token(uid, r#"["User.Read","Player.Read"]"#, false).await;
+
+    // /api/user：scope User.Read。
+    let response = app.get("/api/user").token(&jwt).await;
+    response.assert_ok();
+    response.assert_json_path("data.uid", json!(uid));
+
+    // /api/players：scope Player.Read。
+    let response = app.get("/api/players").token(&jwt).await;
+    response.assert_ok();
+    response.assert_json_path("0.name", json!("Steve"));
+
+    // 同一 token 无法走需要 Closet scope 的端点 → 403。
+    let response = app.get("/api/closet").token(&jwt).await;
+    response.assert_status(403);
+    response.assert_json_path("message", json!("Invalid scope(s) provided."));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn bearer_token_without_scope_is_forbidden(app: Application) {
+    let (uid, _) = seed_player().await;
+    let jwt = mint_token(uid, r#"["User.Read"]"#, false).await;
+
+    let response = app.get("/api/players").token(&jwt).await;
+    response.assert_status(403);
+    response.assert_json_path("message", json!("Invalid scope(s) provided."));
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn forged_bearer_token_is_unauthenticated(app: Application) {
+    seed_player().await;
+
+    // 随手编的字符串验签必失败 → 按未登录处理，而不是 403。
+    let response = app.get("/api/user").token("not.a.jwt").await;
+    response.assert_unauthorized();
+}
+
+#[laravel::test(app = neoskin_rs::testing::create)]
+async fn revoked_bearer_token_is_unauthenticated(app: Application) {
+    let (uid, _) = seed_player().await;
+    let jwt = mint_token(uid, r#"["User.Read"]"#, true).await;
+
+    app.get("/api/user").token(&jwt).await.assert_unauthorized();
+}
+
 #[laravel::test(app = neoskin_rs::testing::create)]
 async fn shell_injects_csrf_and_bootstrap(app: Application) {
     let response = app.get("/app-next/site").await;

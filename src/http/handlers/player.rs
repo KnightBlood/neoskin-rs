@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::models::player::Player;
-use crate::support::{api, locale, storage};
+use crate::support::{api, locale, oauth, storage};
 
 fn player_json(player: &Player) -> serde_json::Value {
     json!({
@@ -22,14 +22,15 @@ fn player_json(player: &Player) -> serde_json::Value {
 
 /// `GET /api/players`：当前用户的全部角色。
 ///
-/// PHP 该路由不挂 `verified` 中间件，未验证邮箱也能读。
+/// PHP `scope:Player.Read,Player.ReadWrite`。该路由不挂 `verified`
+/// 中间件，未验证邮箱也能读。
 pub async fn list(request: Request) -> laravel::Result<Response> {
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Player.Read", "Player.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
-    let players = Player::list_of(user.uid).await?;
+    let players = Player::list_of(actor.uid()).await?;
     let data: Vec<serde_json::Value> = players.iter().map(player_json).collect();
 
     Ok(Json(json!(data)).into_response())
@@ -38,8 +39,8 @@ pub async fn list(request: Request) -> laravel::Result<Response> {
 /// `GET /api/players/{name}`：单个角色（前端详情页用）。
 pub async fn show(Params(name): Params<String>, request: Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(&request, request.session().ok());
-    let user = match api::require_user(&request).await? {
-        Ok(user) => user,
+    let actor = match oauth::authorize(&request, &["Player.Read", "Player.ReadWrite"]).await? {
+        Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
@@ -50,7 +51,7 @@ pub async fn show(Params(name): Params<String>, request: Request) -> laravel::Re
         ));
     };
     // 只能看自己的角色：PHP 的 `authorize('view', $player)`。
-    if player.uid != user.uid {
+    if player.uid != actor.uid() {
         return Ok(api::failure("你无权操作此角色", 1));
     }
 
