@@ -4,7 +4,8 @@
 > 最后更新：2026-11-06。
 > 目标：Rust 1.94+ / Suprnova v4.6.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
-> **分支说明**：以下内容描述 `main` 上的 suprnova 实现。`laravel-migration` 分支上的
+> **分支说明**：suprnova/SeaORM 实现已从工作区移除。以下历史条目描述迁移前状态，
+> 当前实现见 `MIGRATION-LARAVEL-RUST.md`。`laravel-migration` 分支上的
 > laravel-rust 迁移进度见 `MIGRATION-LARAVEL-RUST.md`（当前：一期完成、二期认证链路完成）。
 
 ## 0. laravel-rust 迁移（`laravel-migration` 分支）

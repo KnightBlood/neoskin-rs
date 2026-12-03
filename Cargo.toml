@@ -40,8 +40,6 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
 thiserror = "2"
 tracing = "0.1"
-
-# 旧实现（suprnova）保留在 src-legacy-suprnova/ 作为移植参照，不参与编译。
 [profile.dev]
 debug = "line-tables-only"
 
