@@ -95,6 +95,15 @@ pub fn translate(
     }
 }
 
+
+/// 生成 `/lang/<locale>.js` 的 JSON 主体（不转义 HTML）。
+pub fn front_end_json(locale: &str) -> String {
+    match load(normalize(locale), "front-end") {
+        Some(value) => serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()),
+        None => "{}".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
