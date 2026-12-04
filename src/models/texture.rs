@@ -1,8 +1,24 @@
 //! `textures` 表：`tid`, `name`, `type`, `hash`, `size`, `uploader`, `public`, `upload_at`。
 //!
-//! `type` 是 Rust 关键字，用 `#[db(rename = "type")]` 映射回原列名。
+//! `type` 是 Rust 关键字，用 `#[db(rename = "type")]` 映射回原列名；
+//! `public` 是 PostgreSQL 的保留字，裸写在 SQL 字面量里会解析成 schema 名，
+//! 所以这里的查询一律走查询构造器（它会替标识符加对应当方言的引号）。
 
 use laravel::db;
+use laravel::db::col;
+
+/// 表里的列（顺序与迁移一致）。
+const COLUMNS: [&str; 9] = [
+    "tid",
+    "name",
+    "type",
+    "hash",
+    "size",
+    "uploader",
+    "public",
+    "upload_at",
+    "likes",
+];
 
 #[derive(Debug, Clone, db::FromRow)]
 pub struct Texture {
@@ -20,23 +36,21 @@ pub struct Texture {
 }
 
 impl Texture {
+    fn query() -> db::Builder {
+        db::table("textures").select(COLUMNS)
+    }
+
     pub async fn find_by_id(tid: i64) -> laravel::Result<Option<Self>> {
-        db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
-             FROM textures WHERE tid = {tid} LIMIT 1"
-        )
-        .select_one_as()
-        .await
+        Self::query().filter(col("tid").eq(tid)).first().await
     }
 
     /// 按 `hash` 查找（同 hash 可能被多个用户引用，取最早一条）。
     pub async fn find_by_hash(hash: &str) -> laravel::Result<Option<Self>> {
-        db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
-             FROM textures WHERE hash = {hash} ORDER BY tid LIMIT 1"
-        )
-        .select_one_as()
-        .await
+        Self::query()
+            .filter(col("hash").eq(hash))
+            .order_by(col("tid"))
+            .first()
+            .await
     }
 
     /// 该纹理是否为 Alex（slim）模型。
@@ -58,12 +72,10 @@ impl Texture {
             return Ok(Vec::new());
         }
 
-        db::query!(
-            "SELECT tid, name, type, hash, size, uploader, public, upload_at, likes \
-             FROM textures WHERE tid IN ({...tids})"
-        )
-        .select_as()
-        .await
+        Self::query()
+            .filter(col("tid").is_in(tids.to_vec()))
+            .get()
+            .await
     }
 
     /// PHP `Texture::toJson()` 里前端实际用到的字段。
