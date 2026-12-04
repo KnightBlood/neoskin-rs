@@ -68,11 +68,12 @@ impl Client {
         redirect: &str,
         now: DateTime,
     ) -> laravel::Result<i64> {
+        let off = false;
         db::query!(
             "INSERT INTO oauth_clients \
              (user_id, name, secret, redirect, personal_access_client, password_client, revoked, \
               created_at, updated_at) \
-             VALUES ({uid}, {name}, {secret}, {redirect}, 0, 0, 0, {now}, {now})"
+             VALUES ({uid}, {name}, {secret}, {redirect}, {off}, {off}, {off}, {now}, {now})"
         )
         .insert()
         .await?;
@@ -165,10 +166,11 @@ impl AccessToken {
 
     /// 未撤销、未过期的 token（Passport `Token::notExpired()` 的语义）。
     pub async fn active_for_user(uid: i64, now: DateTime) -> laravel::Result<Vec<Self>> {
+        let revoked = false;
         db::query!(
             "SELECT id, user_id, client_id, name, scopes, revoked, created_at, updated_at, \
              expires_at FROM oauth_access_tokens \
-             WHERE user_id = {uid} AND revoked = 0 AND (expires_at IS NULL OR expires_at > {now}) \
+             WHERE user_id = {uid} AND revoked = {revoked} AND (expires_at IS NULL OR expires_at > {now}) \
              ORDER BY id"
         )
         .select_as()
@@ -194,10 +196,11 @@ impl AccessToken {
         expires_at: DateTime,
         now: DateTime,
     ) -> laravel::Result<()> {
+        let revoked = false;
         db::query!(
             "INSERT INTO oauth_access_tokens \
              (id, user_id, client_id, name, scopes, revoked, created_at, updated_at, expires_at) \
-             VALUES ({id}, {user_id}, {client_id}, {name}, {scopes}, 0, {now}, {now}, {expires_at})"
+             VALUES ({id}, {user_id}, {client_id}, {name}, {scopes}, {revoked}, {now}, {now}, {expires_at})"
         )
         .insert()
         .await?;
@@ -206,7 +209,8 @@ impl AccessToken {
     }
 
     pub async fn revoke(id: &str) -> laravel::Result<()> {
-        db::query!("UPDATE oauth_access_tokens SET revoked = 1 WHERE id = {id}")
+        let revoked = true;
+        db::query!("UPDATE oauth_access_tokens SET revoked = {revoked} WHERE id = {id}")
             .update()
             .await?;
 
@@ -255,9 +259,10 @@ impl RefreshToken {
         access_token_id: &str,
         expires_at: DateTime,
     ) -> laravel::Result<()> {
+        let revoked = false;
         db::query!(
             "INSERT INTO oauth_refresh_tokens (id, access_token_id, revoked, expires_at) \
-             VALUES ({id}, {access_token_id}, 0, {expires_at})"
+             VALUES ({id}, {access_token_id}, {revoked}, {expires_at})"
         )
         .insert()
         .await?;
@@ -266,7 +271,8 @@ impl RefreshToken {
     }
 
     pub async fn revoke(id: &str) -> laravel::Result<()> {
-        db::query!("UPDATE oauth_refresh_tokens SET revoked = 1 WHERE id = {id}")
+        let revoked = true;
+        db::query!("UPDATE oauth_refresh_tokens SET revoked = {revoked} WHERE id = {id}")
             .update()
             .await?;
 
@@ -274,8 +280,9 @@ impl RefreshToken {
     }
 
     pub async fn revoke_for_access(access_token_id: &str) -> laravel::Result<()> {
+        let revoked = true;
         db::query!(
-            "UPDATE oauth_refresh_tokens SET revoked = 1 WHERE access_token_id = {access_token_id}"
+            "UPDATE oauth_refresh_tokens SET revoked = {revoked} WHERE access_token_id = {access_token_id}"
         )
         .update()
         .await?;
@@ -315,9 +322,10 @@ impl AuthCode {
         scopes: &str,
         expires_at: DateTime,
     ) -> laravel::Result<()> {
+        let revoked = false;
         db::query!(
             "INSERT INTO oauth_auth_codes (id, user_id, client_id, scopes, revoked, expires_at) \
-             VALUES ({id}, {user_id}, {client_id}, {scopes}, 0, {expires_at})"
+             VALUES ({id}, {user_id}, {client_id}, {scopes}, {revoked}, {expires_at})"
         )
         .insert()
         .await?;
@@ -326,7 +334,8 @@ impl AuthCode {
     }
 
     pub async fn revoke(id: &str) -> laravel::Result<()> {
-        db::query!("UPDATE oauth_auth_codes SET revoked = 1 WHERE id = {id}")
+        let revoked = true;
+        db::query!("UPDATE oauth_auth_codes SET revoked = {revoked} WHERE id = {id}")
             .update()
             .await?;
 

@@ -323,11 +323,14 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
         .strftime("%Y-%m-%d %H:%M:%S")
         .to_string();
 
+    // 布尔列必须绑定 bool：PostgreSQL 的 `boolean` 不接受整数表达式。
+    let dark_mode = false;
+    let verified = false;
     db::query!(
         "INSERT INTO users (email, nickname, locale, score, avatar, password, ip, is_dark_mode, \
          permission, last_sign_at, register_at, verified, verification_token, remember_token) \
-         VALUES ({email}, {display_name}, NULL, {initial_score}, 0, {password_hash}, {ip}, 0, 0, \
-         {last_sign_at}, {now}, 0, '', NULL)"
+         VALUES ({email}, {display_name}, NULL, {initial_score}, 0, {password_hash}, {ip}, \
+                 {dark_mode}, 0, {last_sign_at}, {now}, {verified}, '', NULL)"
     )
     .insert()
     .await?;
@@ -749,7 +752,8 @@ pub async fn handle_verify(
         return Ok(validation::failed(errors));
     }
 
-    db::query!("UPDATE users SET verified = 1 WHERE uid = {uid}")
+    let verified = true;
+    db::query!("UPDATE users SET verified = {verified} WHERE uid = {uid}")
         .update()
         .await?;
 

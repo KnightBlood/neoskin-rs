@@ -83,12 +83,16 @@ async fn reserved_columns_paging_and_user_roundtrip(app: Application) {
     assert_eq!(LanguageLine::count().await.expect("计数"), 2);
 
     // ---- 用户表：自增主键、布尔、时间列往返 ----
+    // 布尔列必须绑定 bool：PostgreSQL 的 `boolean` 不接受整数表达式。
     let password = hash_password("password", Some(4)).expect("hash");
     let stamp = "2026-12-01 08:00:00";
+    let dark_mode = true;
+    let verified = true;
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
-         VALUES ('matrix@example.com', '矩阵', 1000, 0, {password}, '127.0.0.1', 1, 2, {stamp}, {stamp}, 1, '')"
+         VALUES ('matrix@example.com', '矩阵', 1000, 0, {password}, '127.0.0.1', {dark_mode}, 2, \
+                 {stamp}, {stamp}, {verified}, '')"
     )
     .insert()
     .await
