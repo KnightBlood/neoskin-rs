@@ -248,11 +248,13 @@ pub async fn finish(request: Request) -> laravel::Result<Response> {
     let score = options::int_or("user_initial_score", 1000).await?;
     let permission = PERMISSION_SUPER_ADMIN;
 
+    let dark_mode = false;
+    let verified = true;
     db::query!(
         "INSERT INTO users (email, nickname, locale, score, avatar, password, ip, is_dark_mode, \
          permission, last_sign_at, register_at, verified, verification_token, remember_token) \
-         VALUES ({email}, {nickname}, NULL, {score}, 0, {password_hash}, {ip}, 0, \
-         {permission}, {last_sign_at}, {register_at}, 1, '', NULL)"
+         VALUES ({email}, {nickname}, NULL, {score}, 0, {password_hash}, {ip}, {dark_mode}, \
+                 {permission}, {last_sign_at}, {register_at}, {verified}, '', NULL)"
     )
     .insert()
     .await?;

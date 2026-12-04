@@ -42,18 +42,23 @@ jobs:
         run: |
           set -o pipefail
           cargo test --lib --tests 2>&1 | tee cargo-test.log
-      # 失败时把现场写进 annotation：没有日志下载权限也能从 check-runs API 读到。
+      # 失败时把现场写进日志与 job summary：没有日志下载权限也能在页面上看到。
       - name: Surface test failures
         if: failure()
         shell: bash
         run: |
-          awk '/^(---- |thread .* panicked|error\[|error: test failed|test .* FAILED)/{c=12} c>0{print; c--}' cargo-test.log \
-            | head -150 | while IFS= read -r line; do
-                esc=${line//%/%%}
-                echo "::error title=cargo-test::${esc}"
-              done
-          echo "----- last 80 lines -----"
-          tail -80 cargo-test.log
+          if [ -f cargo-test.log ]; then
+            tail -150 cargo-test.log
+            {
+              echo "## cargo test 失败详情"
+              echo '```'
+              tail -150 cargo-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "(cargo-test.log 不存在)"
+          fi
+          exit 0
 
   platform:
     name: Platform (${{ matrix.os }} / ${{ matrix.arch }})
@@ -110,18 +115,23 @@ jobs:
         run: |
           set -o pipefail
           cargo test --lib --tests --features ${{ matrix.features }} 2>&1 | tee cargo-test.log
-      # 失败时把现场写进 annotation：没有日志下载权限也能从 check-runs API 读到。
+      # 失败时把现场写进日志与 job summary：没有日志下载权限也能在页面上看到。
       - name: Surface test failures
         if: failure()
         shell: bash
         run: |
-          awk '/^(---- |thread .* panicked|error\[|error: )/{c=12} c>0{print; c--}' cargo-test.log 2>/dev/null \
-            | head -150 | while IFS= read -r line; do
-                esc=${line//%/%%}
-                echo "::error title=cargo-test::${esc}"
-              done
-          echo "----- last 60 lines -----"
-          tail -60 cargo-test.log 2>/dev/null || true
+          if [ -f cargo-test.log ]; then
+            tail -150 cargo-test.log
+            {
+              echo "## cargo test 失败详情"
+              echo '```'
+              tail -150 cargo-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "(cargo-test.log 不存在)"
+          fi
+          exit 0
 
   db-matrix:
     name: DB matrix (${{ matrix.db }})
@@ -188,13 +198,18 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          awk '/^(---- |thread .* panicked|error\[|error: )/{c=15} c>0{print; c--}' db-matrix.log 2>/dev/null \
-            | head -150 | while IFS= read -r line; do
-                esc=${line//%/%%}
-                echo "::error title=db-matrix::${esc}"
-              done
-          echo "----- last 60 lines -----"
-          tail -60 db-matrix.log 2>/dev/null || true
+          if [ -f db-matrix.log ]; then
+            tail -150 db-matrix.log
+            {
+              echo "## DB 矩阵失败详情"
+              echo '```'
+              tail -150 db-matrix.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "(db-matrix.log 不存在)"
+          fi
+          exit 0
 
   # 浏览器 E2E 由同源的 Go 实现（neoskin-go）覆盖：两边共用同一套前端产物与
   # `/api/*` 契约，Rust 端不再维护第二份 Playwright 脚本。管理端与站内的
