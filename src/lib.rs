@@ -17,6 +17,9 @@ pub mod testing;
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
+// 0.2.0 起 `migrations!` 必须在模块级声明，展开成返回迁移集合的函数。
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// 装配应用：配置段、迁移、路由与健康检查。
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -25,7 +28,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_commands(|commands, _| {
             commands.discover("neoskin_rs");
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         // 签名（记住我 cookie、签名 URL）需要原始 APP_KEY；框架只把它读进
         // 自己的 Env，这里在装配阶段取一次交给 `support::remember`。
         // 同时把 `APP_ENV` / `APP_DEBUG` / 数据库连接留给 `/admin/status`。

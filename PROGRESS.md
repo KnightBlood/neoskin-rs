@@ -2,7 +2,7 @@
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
 > 最后更新：2026-12-04。
-> 目标：Rust 1.99+ / `laravel-rust` 0.1 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
+> 目标：Rust 1.99+ / `laravel-rust` 0.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
 > 迁移实录见 `MIGRATION-LARAVEL-RUST.md`；`MIGRATION.md` / `PORT-NOTES.md` 为历史存档。
@@ -45,7 +45,7 @@
 
 - Rust：**1.99+**（`Cargo.toml` 的 `rust-version`；CI 固定 1.100.1）。经 rsproxy 镜像安装。
 - Cargo registry：rsproxy（`~/.cargo/config.toml`）。
-- 框架：`laravel-rust = "0.1"`（当前解析到 0.1.5，crates.io），特性
+- 框架：`laravel-rust = "0.2"`（当前解析到 0.2.0，crates.io），特性
   `database-sqlite` / `database-postgres` / `database-mysql`。
 - 无 OpenSSL：TLS 走 rustls（`reqwest` 与 `lettre` 都是 rustls 特性），
   因此没有 `vendored-openssl` feature，也不需要 Perl / NASM / 便携 OpenSSL。
@@ -470,3 +470,18 @@
 - **文档**：README / AGENTS / ACCEPTANCE / DEPLOYMENT / DB-MATRIX / PROGRESS 按 laravel-rust
   现状重写；`MIGRATION.md` / `PORT-NOTES.md` 加历史存档说明；`scripts/*.ps1` 去掉 OpenSSL
   与 Suprnova 符号链接补丁，`/.env.example` 的 `key:generate` 提示改为 cargo 命令。
+
+### 2026-12-04（框架升级：laravel-rust 0.1.5 → 0.2.0）
+
+- `Cargo.toml` 依赖改为 `laravel-rust = "0.2"`（22 个框架子 crate 同步升到 0.2.0，
+  传递依赖 multer 升到 4.0.0-rc.1）。
+- **唯一破坏性变更**：`db::migrations!` 宏改为模块级声明式——`0.1` 的
+  `laravel::db::migrations!("database/migrations")` 直接内联会报
+  `declare migrations at module level`；`0.2` 要求
+  `laravel::db::migrations!(fn migrations = "database/migrations");`
+  在模块层定义函数，再 `.with_migrations(migrations())`。已在 `src/lib.rs` 落实。
+  注意：宏按文档只在展开时提示，新增迁移文件后需 `cargo clean -p neoskin_rs`（或加 build.rs）
+  才会重新编译迁移目录。
+- 其余 API（路由/会话/查询构造器/`db::query!`/校验/视图）源码级兼容，零改动。
+- 验证：`cargo clippy --all-targets -- -D warnings` 零警告；
+  `cargo test --lib --tests` 74 lib + 2 db_matrix + 67 http 全绿。

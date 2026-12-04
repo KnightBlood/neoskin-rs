@@ -10,7 +10,7 @@
 ## 技术栈
 
 - **语言**：Rust 1.99+（CI 用 1.100.1）
-- **框架**：`laravel-rust` 0.1（axum + SQLx，Laravel 13 风格）
+- **框架**：`laravel-rust` 0.2（axum + SQLx，Laravel 13 风格）
 - **数据层**：`laravel::db`（`db::query!` / 查询构造器 / `db::model!`），迁移用 `database/migrations`
 - **数据库**：SQLite / MySQL / MariaDB / PostgreSQL（SQL Server 待框架提供驱动）
 - **认证**：Session + Cookie、remember cookie、CSRF、OAuth2（Passport 兼容，RS256 + `oauth_access_tokens`）

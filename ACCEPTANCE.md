@@ -2,7 +2,7 @@
 
 > 最后更新：2026-12-04
 > 基准：`blessing-skin-server-Laravel13`（6.0.11_patch，只读）
-> 框架：`laravel-rust 0.1.5`（axum + SQLx）
+> 框架：`laravel-rust 0.2.0`（axum + SQLx）
 > 当前结论：路由/数据/认证/OAuth/视图契约/插件清单/更新流程均通过；四库矩阵（SQLite / MySQL / MariaDB / PostgreSQL）与六个平台矩阵在 CI 全绿；SQL Server 因框架驱动缺失暂不支持。
 
 ## 1. 路由

@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # 官方 Laravel for Rust（axum 之上）：路由、会话、CSRF、数据库、校验、视图。
-laravel-rust = { version = "0.1", features = [
+laravel-rust = { version = "0.2", features = [
     "database-sqlite",
     "database-postgres",
     "database-mysql",
