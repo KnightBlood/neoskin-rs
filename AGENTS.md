@@ -20,7 +20,7 @@
 
 ## 1. 目标与基线
 
-- **目标**：将 `blessing-skin-server-Laravel13`（6.0.11_patch）完整迁移到 Rust 1.99+ + `laravel-rust` 0.1（axum + SQLx）。
+- **目标**：将 `blessing-skin-server-Laravel13`（6.0.11_patch）完整迁移到 Rust 1.99+ + `laravel-rust` 0.2（axum + SQLx）。
 - **基线**：`D:\WORKspace\NeoSkin\blessing-skin-server-Laravel13`（只读参考）。
 - **历史**：`MIGRATION.md` / `PORT-NOTES.md` 记录的是 Suprnova/SeaORM 时代的计划与踩坑，**已归档**；
   旧框架源码全部移除，改用 `laravel-rust` 的过程见 `MIGRATION-LARAVEL-RUST.md`。
@@ -46,7 +46,7 @@
 | 组件 | 版本 |
 | --- | --- |
 | Rust | 1.99+（`rust-version`；CI 用 1.100.1） |
-| 框架 | `laravel-rust` 0.1（axum + SQLx，Laravel 13 风格） |
+| 框架 | `laravel-rust` 0.2（axum + SQLx，Laravel 13 风格） |
 | 数据层 | `laravel::db`（`db::query!` / 查询构造器 / `db::model!`），不再有 SeaORM |
 | 数据库 | SQLite / MySQL / MariaDB / PostgreSQL；SQL Server 待框架提供 `database-sqlserver` |
 | 模板 | MiniJinja（`laravel::view`），保持 Twig 契约 |

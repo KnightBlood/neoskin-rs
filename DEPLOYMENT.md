@@ -1,14 +1,14 @@
 # NeoSkinRS — 部署指南
 
 > 最后更新：2026-12-04
-> 框架：`laravel-rust` 0.1（axum + SQLx）
+> 框架：`laravel-rust` 0.2（axum + SQLx）
 
 ## 1. 构建环境
 
 | 组件 | 版本 / 说明 |
 | --- | --- |
 | Rust | 1.99+（CI 用 1.100.1） |
-| 框架 | `laravel-rust` 0.1（crates.io） |
+| 框架 | `laravel-rust` 0.2（crates.io） |
 | 系统依赖 | 无。TLS 走 rustls，不需要 OpenSSL / Perl / NASM |
 | 目标 | Linux x64 / arm64、Windows x64 / arm64、macOS x64 / arm64 |
 
