@@ -66,62 +66,82 @@ impl Filter {
     }
 }
 
+/// 列表与计数共用的过滤条件。
+///
+/// 条件走查询构造器而不是 SQL 字面量：`textures.public` 是 PostgreSQL 的保留字，
+/// 裸写在字面量里会被当成 schema 名，只有构造器会给标识符加对应当方言的引号。
+fn conditions(filter: &Filter) -> db::Condition {
+    let mut conditions: Vec<db::Condition> = Vec::new();
+
+    if filter.kind == "skin" {
+        conditions.push(db::col("t.type").is_in(vec!["steve", "alex"]));
+    } else {
+        conditions.push(db::col("t.type").eq(filter.kind.clone()));
+    }
+
+    if !filter.keyword.is_empty() {
+        conditions.push(db::col("t.name").like(filter.pattern.clone()));
+    }
+
+    if filter.uploader != 0 {
+        conditions.push(db::col("t.uploader").eq(filter.uploader));
+    }
+
+    // 管理员看全部；其他人只看公开项，登录用户额外能看到自己的。
+    if !filter.admin {
+        let mut visible = vec![db::col("t.public").eq(1)];
+        if filter.viewer > 0 {
+            visible.push(db::col("t.uploader").eq(filter.viewer));
+        }
+        conditions.push(db::any(visible));
+    }
+
+    db::all(conditions)
+}
+
 /// `GET /skinlib/list`：皮肤库分页列表。
 pub async fn list(request: Request) -> laravel::Result<Response> {
     let filter = Filter::from_request(&request).await?;
     let page = query::positive(query::param(&request, "page"), 1);
     let per_page = 20;
 
-    let total = db::query!(
-        "SELECT COUNT(*) FROM textures t \
-         WHERE ({filter.kind} = 'skin' AND t.type IN ('steve', 'alex') \
-                OR {filter.kind} <> 'skin' AND t.type = {filter.kind}) \
-           AND ({filter.keyword} = '' OR t.name LIKE {filter.pattern}) \
-           AND ({filter.uploader} = 0 OR t.uploader = {filter.uploader}) \
-           AND ({filter.admin} = 1 OR t.public = 1 \
-                OR ({filter.viewer} > 0 AND t.uploader = {filter.viewer}))"
-    )
-    .scalar::<i64>()
-    .await?
-    .unwrap_or(0);
+    let total = db::table("textures as t")
+        .filter(conditions(&filter))
+        .count()
+        .await? as i64;
 
     let last_page = ((total + per_page - 1) / per_page).max(1);
     let page = page.clamp(1, last_page);
     let offset = (page - 1) * per_page;
 
-    // 排序列不能参数化：按 `sort` 分支成两条字面量 SQL。
-    let rows: Vec<LibraryRow> = match query::param(&request, "sort").as_deref() {
-        Some("likes") => {
-            db::query!(
-                "SELECT t.tid, t.name, t.type, t.uploader, t.public, t.likes, u.nickname \
-                 FROM textures t JOIN users u ON u.uid = t.uploader \
-                 WHERE ({filter.kind} = 'skin' AND t.type IN ('steve', 'alex') \
-                        OR {filter.kind} <> 'skin' AND t.type = {filter.kind}) \
-                   AND ({filter.keyword} = '' OR t.name LIKE {filter.pattern}) \
-                   AND ({filter.uploader} = 0 OR t.uploader = {filter.uploader}) \
-                   AND ({filter.admin} = 1 OR t.public = 1 \
-                        OR ({filter.viewer} > 0 AND t.uploader = {filter.viewer})) \
-                 ORDER BY t.likes DESC, t.tid DESC LIMIT {per_page} OFFSET {offset}"
-            )
-            .select_as()
-            .await?
-        }
-        _ => {
-            db::query!(
-                "SELECT t.tid, t.name, t.type, t.uploader, t.public, t.likes, u.nickname \
-                 FROM textures t JOIN users u ON u.uid = t.uploader \
-                 WHERE ({filter.kind} = 'skin' AND t.type IN ('steve', 'alex') \
-                        OR {filter.kind} <> 'skin' AND t.type = {filter.kind}) \
-                   AND ({filter.keyword} = '' OR t.name LIKE {filter.pattern}) \
-                   AND ({filter.uploader} = 0 OR t.uploader = {filter.uploader}) \
-                   AND ({filter.admin} = 1 OR t.public = 1 \
-                        OR ({filter.viewer} > 0 AND t.uploader = {filter.viewer})) \
-                 ORDER BY t.upload_at DESC, t.tid DESC LIMIT {per_page} OFFSET {offset}"
-            )
-            .select_as()
-            .await?
-        }
+    let mut rows_query = db::table("textures as t")
+        .select([
+            db::col("t.tid"),
+            db::col("t.name"),
+            db::col("t.type"),
+            db::col("t.uploader"),
+            db::col("t.public"),
+            db::col("t.likes"),
+            db::col("u.nickname"),
+        ])
+        .join("users as u", db::col("u.uid").eq(db::col("t.uploader")))
+        .filter(conditions(&filter));
+
+    // 排序列同样不能参数化：按 `sort` 选不同的列。
+    rows_query = match query::param(&request, "sort").as_deref() {
+        Some("likes") => rows_query
+            .order_by(db::col("t.likes").desc())
+            .order_by(db::col("t.tid").desc()),
+        _ => rows_query
+            .order_by(db::col("t.upload_at").desc())
+            .order_by(db::col("t.tid").desc()),
     };
+
+    let rows: Vec<LibraryRow> = rows_query
+        .limit(per_page as u64)
+        .offset(offset as u64)
+        .get()
+        .await?;
 
     let data: Vec<Value> = rows
         .into_iter()
@@ -311,8 +331,10 @@ pub async fn privacy(Params(tid): Params<String>, request: Request) -> laravel::
         .update()
         .await?;
     let new_public = if texture.public != 0 { 0 } else { 1 };
-    laravel::db::query!("UPDATE textures SET public = {new_public} WHERE tid = {tid}")
-        .update()
+    // `public` 是 PostgreSQL 保留字，走构造器让标识符带上方言引号。
+    db::table("textures")
+        .filter(db::col("tid").eq(tid))
+        .update(db::values! { "public": new_public })
         .await?;
 
     let label = if new_public != 0 {
@@ -527,13 +549,19 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
 
     let uploader = user.uid;
     let upload_at = crate::support::storage::now_datetime();
-    laravel::db::query!(
-        "INSERT INTO textures (name, type, hash, size, uploader, public, upload_at, likes) \
-         VALUES ({name}, {texture_type}, {digest}, {file_size}, {uploader}, {public_flag}, \
-                 {upload_at}, 1)"
-    )
-    .insert()
-    .await?;
+    // `type` 是 Rust 关键字、`public` 是 PostgreSQL 保留字，都用字面量键交给构造器加引号。
+    db::table("textures")
+        .insert(db::values! {
+            "name": name.clone(),
+            "type": texture_type.clone(),
+            "hash": digest.clone(),
+            "size": file_size,
+            "uploader": uploader,
+            "public": public_flag,
+            "upload_at": upload_at,
+            "likes": 1i64,
+        })
+        .await?;
 
     // `insert_returning_id` 需要 SQL 自带 `RETURNING`（MySQL 不支持），
     // 这里用「同 hash + 同上传者」回查，跨三种库一致。
@@ -596,12 +624,16 @@ async fn texture_name(locale_code: &str, name: &str) -> laravel::Result<Option<S
 
 /// 同 hash 且（公开 或 自己的）已有记录 → 视为重复上传。
 async fn duplicate_of(digest: &str, uid: i64) -> laravel::Result<Option<i64>> {
-    let row = db::query!(
-        "SELECT tid FROM textures WHERE hash = {digest} AND (public = 1 OR uploader = {uid}) \
-         ORDER BY tid LIMIT 1"
-    )
-    .select_one_as::<TidRow>()
-    .await?;
+    let row: Option<TidRow> = db::table("textures")
+        .select(["tid"])
+        .filter(db::col("hash").eq(digest))
+        .filter(db::any([
+            db::col("public").eq(1),
+            db::col("uploader").eq(uid),
+        ]))
+        .order_by(db::col("tid"))
+        .first()
+        .await?;
 
     Ok(row.map(|row| row.tid))
 }
