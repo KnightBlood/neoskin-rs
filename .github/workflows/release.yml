@@ -27,8 +27,8 @@ jobs:
         include:
           - { os: ubuntu-latest,    asset: linux-x64,     features: "" }
           - { os: ubuntu-24.04-arm, asset: linux-arm64,   features: "" }
-          - { os: windows-latest,   asset: windows-x64,   features: "vendored-openssl" }
-          - { os: windows-11-arm,   asset: windows-arm64, features: "vendored-openssl" }
+          - { os: windows-latest,   asset: windows-x64,   features: "" }
+          - { os: windows-11-arm,   asset: windows-arm64, features: "" }
           - { os: macos-15-intel,   asset: macos-x64,     features: "" }
           - { os: macos-latest,     asset: macos-arm64,   features: "" }
     steps:
@@ -51,17 +51,6 @@ jobs:
           brew install openssl@3
           echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
-      - name: Install Windows deps
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install nasm strawberryperl -y --no-progress
-          $perlBin = 'C:\Strawberry\perl\bin'
-          if (-not (Test-Path $perlBin)) { throw "Strawberry Perl not found at $perlBin" }
-          $perlBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          "OPENSSL_SRC_PERL=$perlBin\perl.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          & "$perlBin\perl.exe" -v
-
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -79,11 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "${{ matrix.features }}" ]; then
-            cargo build --release --bin neoskin_rs --features "${{ matrix.features }}"
-          else
-            cargo build --release --bin neoskin_rs
-          fi
+          cargo build --release --bin neoskin_rs
 
       - name: Stage
         shell: bash

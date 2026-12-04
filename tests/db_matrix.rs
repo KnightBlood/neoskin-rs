@@ -84,8 +84,13 @@ async fn reserved_columns_paging_and_user_roundtrip(app: Application) {
 
     // ---- 用户表：自增主键、布尔、时间列往返 ----
     // 布尔列必须绑定 bool：PostgreSQL 的 `boolean` 不接受整数表达式。
+    // 时间列必须绑定 DateTime：PostgreSQL 的 `timestamp` 不接受 text（SQLite 宽容，
+    // MySQL 会隐式转换，只有 PG 会直接报错）。
     let password = hash_password("password", Some(4)).expect("hash");
-    let stamp = "2026-12-01 08:00:00";
+    let stamp = "2026-12-01 08:00:00"
+        .parse::<laravel::time::civil::DateTime>()
+        .expect("时间");
+    let stamp_text = storage::datetime_string(stamp);
     let dark_mode = true;
     let verified = true;
     db::query!(
@@ -109,10 +114,8 @@ async fn reserved_columns_paging_and_user_roundtrip(app: Application) {
     assert!(user.verified);
     assert!(user.uid > 0);
     // 时间列读回来要能格式化成 PHP 的 `Y-m-d H:i:s`。
-    assert_eq!(
-        storage::datetime_string(user.register_at),
-        "2026-12-01 08:00:00"
-    );
+    assert_eq!(storage::datetime_string(user.register_at), stamp_text);
+    assert_eq!(stamp_text, "2026-12-01 08:00:00");
 
     let _ = &app;
 }
