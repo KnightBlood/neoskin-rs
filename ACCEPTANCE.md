@@ -17,8 +17,8 @@
 验收命令：
 
 ```bash
-cargo run -- route:list
-cargo test --lib routes
+cargo run -- route:list        # 路由表（人工比对 PHP 的 codegraph/routes.json）
+cargo test --test http         # 端点行为（67 个集成用例）
 ```
 
 ## 2. 数据与兼容性
