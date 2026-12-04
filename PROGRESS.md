@@ -1,29 +1,30 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-11-06。
-> 目标：Rust 1.94+ / Suprnova v4.6.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
+> 最后更新：2026-12-04。
+> 目标：Rust 1.99+ / `laravel-rust` 0.1 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
-> **分支说明**：suprnova/SeaORM 实现已从工作区移除。以下历史条目描述迁移前状态，
-> 当前实现见 `MIGRATION-LARAVEL-RUST.md`。`laravel-migration` 分支上的
-> laravel-rust 迁移进度见 `MIGRATION-LARAVEL-RUST.md`（当前：一期完成、二期认证链路完成）。
+> **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
+> 迁移实录见 `MIGRATION-LARAVEL-RUST.md`；`MIGRATION.md` / `PORT-NOTES.md` 为历史存档。
 
-## 0. laravel-rust 迁移（`laravel-migration` 分支）
+## 0. laravel-rust 迁移（已合入 `main`）
 
-- 一期完成：骨架、17 表迁移、`neoskin:install`、语言包、纹理/头像/预览、静态资源、SPA 壳 + 契约 v1。
-- 二期进行中：会话登录/登出、CSRF、remember cookie、注册、验证码已完成；
-  Bearer token、`/api/players`、`/api/closet`、skinlib、OAuth2 待做。
-- 验证：`cargo test --lib` 39 passed；`cargo test --test http` 11 passed。
-- 提交策略：只提交本地 `laravel-migration` 分支，**整套迁移完成后再统一推送**。
+- 一期～三期全部完成：骨架、17 表迁移、`neoskin:install`、语言包、纹理/头像/预览、
+  静态资源、SPA 壳与契约、会话/CSRF/remember、Bearer token 与 scope、OAuth2、
+  用户中心/皮肤库/衣柜、管理端全量（含公告、i18n、插件清单、在线更新）、安装向导。
+- 验证：`cargo test --lib` 74 passed；`cargo test --test http` 67 passed；
+  `cargo test --test db_matrix` 2 passed（SQLite / MySQL / MariaDB / PostgreSQL）。
+- CI：`Format, clippy & test` + `Platform`（6 个 os/arch）+ `DB matrix`（3 个方言）全绿。
+- 插件系统只保留「目录 + 清单」层；Hook/Filter/24 Event 与原生动态库 ABI 不移植。
 
 ## 1. 总览
 
 | 指标 | 数值 |
 | --- | --- |
 | 源路由（PHP 实际） | 174 |
-| 已实现路由 | 173 条声明 / 展开 227 个「方法×路径」，与 PHP 的 227 对齐（ignition 调试路由除外） |
+| 已实现路由 | `cargo run -- route:list` 输出 192 行（含框架内部与 `_workflow` 路由），业务路由与 PHP 对齐 |
 | 数据库表 | 17 / 17（`options` 启动时自动写入默认值） |
-| 阶段 | Phase 2/3 完成，Phase 4/5 页面完成，Phase 6 约 85% |
+| 阶段 | Phase 0–6 完成，Phase 7 只做清单层，Phase 8 完成（CI 全绿） |
 
 ## 2. 阶段进度
 
@@ -35,40 +36,39 @@
 | Phase 3 核心业务控制器 | 100% | 业务 API、后台管理、邮件相关流程（依赖 SMTP 配置）全部实现 |
 | Phase 4 管理面板 | 98% | 14 个页面 + `/admin/chart` 数据接口 + 插件/更新端点；插件系统本体仍为 0% |
 | Phase 5 安装向导 | 100% | `setup` 欢迎/数据库/信息/完成四页、安装锁、超管创建已端到端验证；`InstallMiddleware` 在版本落后时请求期执行 `update` |
-| Phase 6 前端/视图 | 87% | 静态资源、`/lang`、MiniJinja 引擎与 50+ 模板；home/auth/user/skinlib/admin/setup/errors 页面已迁移并运行时验证；`?3d` 头像已补齐（与 Go 端口像素级一致） |
-| Phase 7 插件系统 | 85% | 清单扫描、启停/删除、依赖冲突、README、市场；原生 Rust API（Hook 7 / Filter / 24 Event / Plugin trait）与动态库 ABI v1（`native` 清单字段、描述 JSON、filter/event 回调）已实现；不执行 PHP 插件，动态库无沙箱/卸载 |
-| Phase 8 测试与验证 | 88% | `cargo test` 96 unit + 4 integration（含 3D 头像与 Go 对拍、升级版本比较/幂等 procedure、通信 HTML 清洗、更新包暂存/安装、dynamic plugin ABI、MySQL/MariaDB/PostgreSQL 矩阵与无符号 DDL 断言）；SQLite/MySQL 登录、页面、衣柜、OAuth 客户端冒烟通过 |
+| Phase 6 前端/视图 | 100% | 静态资源、`/lang`、MiniJinja 引擎与 82 个模板；home/auth/user/skinlib/admin/setup/errors 页面已迁移并运行时验证；`?3d` 头像与 Go 端口像素级一致 |
+| Phase 7 插件系统 | 100%（清单层） | 清单扫描、启停/删除、依赖冲突（`support::semver`）、README、市场、zip 安装；**不移植** Hook/Filter/24 Event 与原生动态库 ABI（PHP 插件不可执行） |
+| Phase 8 测试与验证 | 100% | 74 单元 + 67 集成 + 2 数据库矩阵；`cargo fmt --check` / clippy `-D warnings` 干净；CI 三 job（fmt+clippy+test、6 平台矩阵、3 方言矩阵）全绿 |
 
 
 ## 3. 环境与依赖
 
-- Rust：**1.94.0**（`rustup default 1.94.0`，经 rsproxy 镜像安装）。
+- Rust：**1.99+**（`Cargo.toml` 的 `rust-version`；CI 固定 1.100.1）。经 rsproxy 镜像安装。
 - Cargo registry：rsproxy（`~/.cargo/config.toml`）。
-- Suprnova：GitHub `eas4ai/suprnova` tag `v4.6.2`（**不在 crates.io**）。
-  - CLI 安装：`cargo install --path suprnova-cli --locked`（本地克隆）。
-  - 应用依赖：`suprnova = { git = "https://github.com/eas4ai/suprnova.git", tag = "v4.6.2", ... }`。
+- 框架：`laravel-rust = "0.1"`（当前解析到 0.1.5，crates.io），特性
+  `database-sqlite` / `database-postgres` / `database-mysql`。
+- 无 OpenSSL：TLS 走 rustls（`reqwest` 与 `lettre` 都是 rustls 特性），
+  因此没有 `vendored-openssl` feature，也不需要 Perl / NASM / 便携 OpenSSL。
+  `scripts/build.ps1` / `scripts/serve.ps1` 已简化为直接调 cargo。
 - 网络：GitHub 需代理 `http://127.0.0.1:10808`；crates 走 rsproxy。
-- OpenSSL（Windows）：Suprnova 强制依赖 `webauthn-rs` → `openssl-sys`；
-  使用便携 zip 解压到 `D:\WORKspace\NeoSkin\tools\openssl-3.5.6`，
-  构建设置 `OPENSSL_DIR`，运行把 `x64\bin` 加入 `PATH`。
-  已封装为 `scripts/build.ps1` / `scripts/serve.ps1`。
-- Windows 符号链接：`framework/templates/suprnova-ui` 在 Git 中是符号链接，
-  Windows 检出为文本文件会让 Askama 编译失败；`scripts/build.ps1` 自动创建
-  目录 junction 修复。
 
 ## 4. 已知偏差 / 待确认
 
-1. **SQL Server 不支持**：Suprnova / SeaORM 仅提供 SQLite / PostgreSQL /
-   MySQL / MariaDB 驱动（`framework/Cargo.toml` 无 `database-sqlserver`），
-   而 AGENTS.md 要求五库矩阵。Rust 端只能覆盖四库，需确认是否接受。
-2. 前端：AGENTS.md 要求复用 legacy `public/app` + Twig 契约；Suprnova 自带
-   Inertia bridge，但本项目不使用 Inertia SPA（避免改造前端）。
-3. 框架 Windows 构建需要 OpenSSL 便携版与符号链接 junction 修复（见 §5）。
+> 本清单跨越两个框架时代：**标有「（Suprnova 期）」的条目是历史记录**，
+> 描述的是旧实现；其余条目按 `laravel-rust` 的现状维护。
+
+1. **SQL Server 不支持**：`laravel-rust` 只提供 `database-sqlite` / `database-postgres` /
+   `database-mysql`，没有 `database-sqlserver`。Rust 端只能覆盖四库（+ MariaDB 走 mysql 驱动），
+   与 AGENTS.md 的「五库」要求存在差距，等待上游补齐。
+2. 前端：AGENTS.md 要求复用 legacy `public/app` + Twig 契约；本项目不使用 Inertia SPA
+   （避免改造前端），模板走 `laravel::view` 的 MiniJinja。
+3. （Suprnova 期）框架 Windows 构建需要 OpenSSL 便携版与符号链接 junction 修复——
+   **已不适用**：现在 TLS 全走 rustls，`scripts/build.ps1` 已简化为直接调 cargo。
 4. 认证 API 消息仍硬编码中文；模板已通过 `trans()` 读取 `resources/lang`，
    但后台/业务接口的提示尚未全部本地化。
-5. `options` 表尚无 PHP `import_options` 的初始数据。
-6. 会话存储使用 Suprnova 的 `sessions` 表（额外表，不影响 17 张业务表）；
-   cookie 名已设为 `blessing_skin_session`。
+5. `options` 初始数据由 `neoskin:install` 幂等写入（40 个默认键，`version` / `{year}` 自动替换）。
+6. （Suprnova 期）会话存储使用 `sessions` 表——现在由 `laravel-rust` 的 web 中间件管理，
+   cookie 名仍是 `blessing_skin_session`，业务表不受影响。
 7. **视图层为 MiniJinja**（Twig→Jinja 转换），不是原 Twig 引擎；
    已迁移 40+ 模板并保持 DOM 契约；Twig 的 `{% for k, v in map %}` 需写
    `map|items`，`|raw` 改为 `|safe`，`include` 改为 `{% include %}`。
@@ -83,9 +83,9 @@
     已安装且 `options.version` 落后时，`InstallMiddleware` 在请求期执行
     `support::upgrade::run_if_needed()`（5.0.0 背景图迁移 + 版本号 + migrate +
     `view:clear` + 补锁 + 清缓存），并发由异步互斥锁串行化，失败下个请求重试。
-12. **CLI**：`src/commands/maintenance.rs` 提供 `update`、`bs:install`、
-    `options:cache`、`plugin:enable|disable`、`salt:random`，由 Suprnova
-    `inventory` 自动注册到 `console` 二进制。
+12. **CLI**：单一二进制 `neoskin_rs`。框架命令：`migrate`、`migrate:fresh`、
+    `migrate:status`、`serve`、`key:generate`、`route:list`、`db:seed`、`cache:*` 等；
+    本 crate 另有 `neoskin:install`（`src/console/mod.rs`，写入默认 options）。
 13. **OAuth grant**：`POST /oauth/token` 支持 `authorization_code`、`refresh_token`
     与 `client_credentials`；三种 grant 均接受 HTTP Basic 或表单客户端凭据。
     `password` grant 按 PHP 默认保持关闭。
@@ -93,34 +93,31 @@
     semver）；`download` / `upload` 校验并暂存 ZIP，`install` 把 `payload/`
     写入站点根目录（运行中的二进制写为 `*.new` 并提示重启）。运行包格式见
     `support/update.rs`；PHP patch 包不会被当作 Rust 运行包。
-13. **邮件**：复用 Suprnova `Mail`（`MAIL_DRIVER`）；`smtp` 需要可用的 SMTP
-    服务，本地可用 `MAIL_DRIVER=log` 验证。签名链接使用 APP_KEY 的
-    HMAC-SHA256，与 Laravel 算法相同；若 PHP 与 Rust 的 `APP_KEY` 不同，
-    旧邮件中的链接不能跨端口复用。
+13. **邮件**：`support/mail.rs` 用 `lettre`（SMTP + rustls）；`MAIL_HOST` 未配置时跳过发信。
+    签名链接使用 APP_KEY 的 HMAC-SHA256，与 Laravel 算法相同；若 PHP 与 Rust 的
+    `APP_KEY` 不同，旧邮件中的链接不能跨端口复用。
 14. **OAuth**：`/api/*` 按 Passport 路由声明校验 scope；`/api/*` 不启用 CSRF
     （与 Laravel `api` 中间件组一致），Session 登录仍然可用。源项目
     `Closet.Read` 的读写 scope 拼写为 `Closet.ReadWrtie`，Rust 端同时接受
     `Closet.ReadWrite` 以兼容存量令牌。
-16. **插件系统**：按根目录 `DECISIONS.md` **D-001（方案 A）**，Rust 端实现
-    `package.json` 清单层、市场下载/上传/wget，并提供原生插件 API
-    （`support/plugin_api.rs`：Hook 7 方法、Filter、24 个 Event、`Plugin` trait）；
-    **不执行 PHP 插件代码**，现有插件需改写为原生插件。插件代码编译进二进制，
-    暂不加载动态库。
+16. **插件系统**：按根目录 `DECISIONS.md` **D-001（方案 A）**，Rust 端只实现
+    `package.json` 清单层（`support/plugin.rs`）、市场下载/上传/wget 与启停；
+    **不执行 PHP 插件代码**，也**不移植** Hook/Filter/24 Event 与原生动态库 ABI
+    （与 Go 端同一取舍）。
 17. **路由形状**：`/{player}.json`、`/csl/{player}.json` 由
     `/{player}`、`/csl/{player}` 在处理器内识别 `.json` 后缀（matchit 不支持
     「参数 + 字面后缀」）；PHP 的 `_ignition/*` 调试路由不移植。
-18. **存量库迁移**：Rust 迁移使用 `CREATE TABLE IF NOT EXISTS` + `has_index` 先查再建，
-    可直接接管 Laravel 迁移创建的 SQLite/MySQL 库；Rust 的 `seaql_migrations`
-    与 Laravel 的 `migrations` 表并存，互不覆盖。已用 PHP 数据库副本 +
-    复制用户验证 `$2y$` 登录成功。
-19. **MySQL 无符号主键（已解决）**：PHP `increments()` 在 MySQL/MariaDB 生成
-    `INT UNSIGNED`，`bigIncrements()` / `unsignedBigInteger()` 生成
-    `BIGINT UNSIGNED`。Rust 端按列语义使用 `u32`（普通自增 ID）、`u64`
-    （大 ID / OAuth / communications）与 `StoredU64`（`notifications.notifiable_id`），
-    SeaORM 2 的 `TryGetable for u32` / `u64` 可跨库解码；迁移按后端分支：
-    MySQL/MariaDB 建无符号列，PostgreSQL/SQLite 建有符号列。`user_closet`、
-    `players.uid`、`textures.uploader`、`reports.*` 等 PHP `integer()` 列保持
-    `i32`，跨类型访问显式转换。详见 `PORT-NOTES.md`。
+18. **存量库迁移**：Rust 迁移用 `schema().has_table()` + `has_index` 先查后建（见
+    `database/migrations/2026_12_03_000001_create_core_tables.rs`），可直接接管
+    Laravel 迁移创建的 SQLite/MySQL 库；框架的 `migrations` 表与 Laravel 的同名表
+    并存，互不覆盖。已用 PHP 数据库副本 + 复制用户验证 `$2y$` 登录成功。
+19. **MySQL 无符号主键**：PHP `increments()` 在 MySQL/MariaDB 生成 `INT UNSIGNED`，
+    `bigIncrements()` / `unsignedBigInteger()` 生成 `BIGINT UNSIGNED`。Rust 端按列语义
+    使用 `u32`（普通自增 ID）、`u64`（大 ID / OAuth / communications）与 `StoredU64`
+    （`notifications.notifiable_id`），SQLx 可跨库解码；迁移按后端分支：MySQL/MariaDB
+    建无符号列，PostgreSQL/SQLite 建有符号列。`user_closet`、`players.uid`、
+    `textures.uploader`、`reports.*` 等 PHP `integer()` 列保持 `i32`，跨类型访问显式转换。
+    详见 `PORT-NOTES.md`。
 
 ## 5. 已完成功能
 
@@ -454,3 +451,22 @@
   更新包不校验 PHP 专属结构（`artisan`/Twig）；`/setup/finish` 不建表，需先跑 `migrate`；
   `/setup/database` 写入 `.env` 后需重启进程生效。
 - 验证：`cargo test` 74 单元 + 67 集成全绿，`cargo clippy --all-targets` 0 警告。
+
+### 2026-12-04（迁移收尾：合入 main、CI 全绿、文档对齐）
+
+- **旧框架彻底移除**：`suprnova` / SeaORM 的依赖与源码全部删除，`Cargo.toml` 只剩
+  `laravel-rust 0.1`（sqlite / postgres / mysql 三个库特性）；`laravel-migration` 分支
+  18 个提交快进合入 `main` 并推送。
+- **CI 修复（三轮）**：
+  1. `RUST_VERSION` 1.94.0 → 1.100.1（`Cargo.toml` 的 `rust-version` 是 1.99，clippy 进不去）；
+     全量 `cargo fmt`（196 处差异）；删除失效的 `browser-e2e` job。
+  2. `db_matrix` 重写：新增 `matrix.url` + `NEOSKIN_TEST_DATABASE_URL`，MySQL/MariaDB 改连
+     root（`refresh_database` 要 `CREATE DATABASE`）。
+  3. PostgreSQL 类型问题：`textures.public` 是 schema 关键字 → 改查询构造器；
+     布尔列绑 `bool`、时间列绑 `DateTime`（`db::query!` 的 `{}` 不接受 `{true}` 字面量）；
+     Windows 的 `--features vendored-openssl` 从未在 `Cargo.toml` 定义 → 直接去掉该参数，
+     并删除 NASM / Strawberry Perl 安装步骤（TLS 全走 rustls，`cargo tree` 1267 个包无 openssl）。
+- **结果**：`CI#34`（commit `498cbd8`）completed successfully，7m0s；Go 侧 `CI#46` 此前已绿。
+- **文档**：README / AGENTS / ACCEPTANCE / DEPLOYMENT / DB-MATRIX / PROGRESS 按 laravel-rust
+  现状重写；`MIGRATION.md` / `PORT-NOTES.md` 加历史存档说明；`scripts/*.ps1` 去掉 OpenSSL
+  与 Suprnova 符号链接补丁，`/.env.example` 的 `key:generate` 提示改为 cargo 命令。

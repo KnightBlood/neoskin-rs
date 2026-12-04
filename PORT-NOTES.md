@@ -1,6 +1,13 @@
-# NeoSkinRS — 端口偏差与决策记录
+# NeoSkinRS — 端口偏差与决策记录（历史存档）
 
-> 最后更新：2026-11-06
+> 最后更新：2026-11-06（内容多为 Suprnova 时期的笔记，**已归档**）
+
+> ⚠️ **本文档的框架部分（Suprnova / SeaORM / OpenSSL / 动态插件 ABI）已作废。**
+> 现在用的是 `laravel-rust`（axum + SQLx，TLS 走 rustls，无 openssl 依赖），
+> 插件只做「目录 + 清单」层。仍然有效的部分：PHP 语义对齐（bcrypt、SHA-256 纹理 hash、
+> 时间格式、无符号主键）、路由形状、i18n 与视图契约、存量库兼容策略。
+> 现状见 [MIGRATION-LARAVEL-RUST.md](MIGRATION-LARAVEL-RUST.md)、
+> [DB-MATRIX.md](DB-MATRIX.md) 与 [PROGRESS.md](PROGRESS.md)。
 
 ## 1. 框架来源
 

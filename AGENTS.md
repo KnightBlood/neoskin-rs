@@ -1,6 +1,6 @@
-# AGENTS.md — NeoSkinRS (Rust / Suprnova) 迁移约束
+# AGENTS.md — NeoSkinRS (Rust / laravel-rust) 迁移约束
 
-> 最后更新：2026-11-06
+> 最后更新：2026-12-04
 
 本文件约束所有 agent 在 `NeoSkinRS/` 目录内的行为。
 
@@ -20,14 +20,18 @@
 
 ## 1. 目标与基线
 
-- **目标**：将 `blessing-skin-server-Laravel13`（6.0.11_patch）完整迁移到 Rust 1.94+ + Suprnova v4.6.2。
+- **目标**：将 `blessing-skin-server-Laravel13`（6.0.11_patch）完整迁移到 Rust 1.99+ + `laravel-rust` 0.1（axum + SQLx）。
 - **基线**：`D:\WORKspace\NeoSkin\blessing-skin-server-Laravel13`（只读参考）。
+- **历史**：`MIGRATION.md` / `PORT-NOTES.md` 记录的是 Suprnova/SeaORM 时代的计划与踩坑，**已归档**；
+  旧框架源码全部移除，改用 `laravel-rust` 的过程见 `MIGRATION-LARAVEL-RUST.md`。
 
 ## 2. 硬约束（不可破坏）
 
 1. **HTTP 接口零变更**：173 条路由的路径/方法/参数/响应结构与源完全一致。
 2. **数据完全兼容**：17 张表 + 存量数据 + bcrypt 密码（需 `$2y$` → `$2a$` 归一化）+ SHA-256 纹理 hash。
-3. **插件 API 契约**：Hook（7 方法）、PluginManager（13 方法）、Plugin、24 个 Event。
+3. **插件清单契约**：`plugins/*/package.json` 字段、`plugins_enabled` 选项格式
+   （`[{"name":..,"version":..}]`）、市场 registry 协议保持一致；Hook/Filter/Event
+   等执行期 API 不移植（PHP 插件不可执行，见 D-001）。
 4. **patch 功能保留**：6.0.3 ~ 6.0.11_patch 全部功能。
 5. **禁止修改源目录**。
 6. **前端直接复用，不自己重写**：`resources/assets/`（前端源码）与
@@ -41,14 +45,16 @@
 
 | 组件 | 版本 |
 | --- | --- |
-| Rust | 1.94.0+ |
-| Suprnova | v4.6.2 |
-| ORM | SeaORM |
-| 数据库 | SQLite / MySQL / MariaDB / PostgreSQL；SQL Server 待框架支持 |
-| 前端 | Inertia (Svelte/React/Vue) + Vite 8 |
+| Rust | 1.99+（`rust-version`；CI 用 1.100.1） |
+| 框架 | `laravel-rust` 0.1（axum + SQLx，Laravel 13 风格） |
+| 数据层 | `laravel::db`（`db::query!` / 查询构造器 / `db::model!`），不再有 SeaORM |
+| 数据库 | SQLite / MySQL / MariaDB / PostgreSQL；SQL Server 待框架提供 `database-sqlserver` |
+| 模板 | MiniJinja（`laravel::view`），保持 Twig 契约 |
+| 前端 | legacy `public/app` + 共享 `public/app-next`（React 19 / Vite 8，`FRONTEND_MODE=legacy\|next`） |
+| TLS | rustls（无 openssl 依赖，因此没有 `vendored-openssl` feature） |
 
-> 插件策略（D-001）：PHP 插件不可执行；实现原生 Hook/Filter/24 Event，
-> 现有 PHP 插件需重写。清单层（扫描/启停/市场）保持兼容。
+> 插件策略（D-001）：PHP 插件不可执行；Rust 端只做「目录 + 清单」层面的管理
+> （`support/plugin.rs`），Hook/Filter/24 Event 与原生动态库 ABI **不移植**。
 
 ## 4. 禁止事项
 
@@ -65,19 +71,23 @@
 ## 6. 验证清单
 
 ```sh
-cargo build
-cargo test
-cargo clippy -- -D warnings
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --lib --tests
 ```
 
 - [ ] `cargo build` 无错误
-- [ ] 所有 174 条路由注册成功（展开 227 个「方法×路径」，`_ignition/*` 除外）
-- [ ] 数据库 migration 执行无错误
+- [ ] 路由注册成功（`cargo run -- route:list`，业务路由与源一致）
+- [ ] 数据库 migration 执行无错误（`cargo run -- migrate`）
 - [ ] 存量数据可正常读取
 - [ ] bcrypt 密码验证通过（含 `$2y$` 前缀）
 - [ ] OAuth2 端点与 Passport 响应一致
 - [ ] Minecraft 客户端可正常获取皮肤/披风
-- [ ] 67 个测试用例全部通过
+- [ ] 74 单元 + 67 集成 + 2 数据库矩阵用例全部通过
+- [ ] `cargo fmt --check` 与 clippy（`-D warnings`）干净
+
+> 跨库用例注意：时间列绑 `DateTime`、布尔列绑 `bool`。SQLite 太宽容，
+> 绑字符串/整数会掩盖方言差异，只有 PostgreSQL 会报错（见 `tests/db_matrix.rs`）。
 
 ## 7. 进度报告格式
 

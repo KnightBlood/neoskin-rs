@@ -1,6 +1,12 @@
-# NeoSkinRS — Rust / Suprnova 迁移计划
+# NeoSkinRS — Rust / Suprnova 迁移计划（历史存档）
 
-> 最后更新：2026-11-06
+> 最后更新：2026-11-06（内容为 Suprnova 时期的计划，**已归档**）
+
+> ⚠️ **本文档描述的是已废弃的技术路线。** 本项目最终改用官方 `laravel-rust`
+> （axum + SQLx），Suprnova / SeaORM 的依赖与源码已全部移除。
+> 迁移过程与现状见 [MIGRATION-LARAVEL-RUST.md](MIGRATION-LARAVEL-RUST.md) 与
+> [PROGRESS.md](PROGRESS.md)。本文保留下来是为了记录当时的约束、阶段划分与决策依据，
+> 其中的路径、命令、依赖名均不要再照抄。
 
 > **目标**：把 `blessing-skin-server-Laravel13`（6.0.11_patch）完整迁移到 Rust 1.94+ + Suprnova v4.6.2（Laravel 13 风格），保持 **HTTP 接口字节级兼容** 与 **数据库结构/数据完全兼容**。
 

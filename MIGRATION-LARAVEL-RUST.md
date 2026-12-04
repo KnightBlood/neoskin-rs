@@ -1,7 +1,8 @@
 # NeoSkinRS → Laravel for Rust 迁移计划
 
-> 分支：`laravel-migration`
+> 分支：`laravel-migration`（18 个提交，已快进合入 `main` 并推送）
 > 旧框架（suprnova/SeaORM）的源码已移除，历史实现见 git 历史与 PHP 原版。
+> 最后更新：2026-12-04
 
 ## 1. 为什么不能照搬 Go 的做法
 
@@ -70,7 +71,7 @@ Go 侧能一次性迁完，是因为 Goravel 的 `http.Context` 只被控制器�
 | 支撑 | `src/support/*` | i18n、locale、options、storage、skin/skin3d、hash、captcha、remember、validation、paths |
 | 端点 | `src/http/handlers/*` | lang、spa（bootstrap + 壳）、assets、auth、texture |
 | 控制台 | `src/console/mod.rs` | `neoskin:install`（幂等写入 40 个默认选项） |
-| 测试 | `tests/http.rs`、`src/**/tests` | 11 个 HTTP 集成测试 + 39 个单元测试 |
+| 测试 | `tests/http.rs`、`tests/db_matrix.rs`、`src/**/tests` | 74 单元 + 67 集成 + 2 数据库矩阵 |
 
 已知取舍：
 
@@ -82,6 +83,10 @@ Go 侧能一次性迁完，是因为 Goravel 的 `http.Context` 只被控制器�
 
 ## 4. 验收口径
 
-与 Go 侧一致：`cargo build` / `cargo test` 全绿，E2E 覆盖健康检查、语言切换、
-登录链路、皮肤库读写；四库矩阵（SQLite / MySQL / PostgreSQL / WiltonDB）通过。
+与 Go 侧一致：`cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` /
+`cargo test --lib --tests` 全绿；E2E 覆盖健康检查、语言切换、登录链路、皮肤库读写；
+四库矩阵（SQLite / MySQL / MariaDB / PostgreSQL）通过。
 MSSQL 与 Go 一样只做预留：`database/mssql` 不启用，连接串给出明确「暂不支持」。
+
+**结果（2026-12-04）**：`CI#34` 全绿——`Format, clippy & test` + `Platform`（6 个 os/arch）+
+`DB matrix`（MySQL 8.4 / MariaDB 11.8 / PostgreSQL 18）。
