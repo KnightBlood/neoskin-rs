@@ -42,21 +42,13 @@ jobs:
         run: |
           set -o pipefail
           cargo test --lib --tests 2>&1 | tee cargo-test.log
-      # 失败时把现场写进日志与 job summary：没有日志下载权限也能在页面上看到。
+      # 失败时把末尾日志逐行写成 annotation：没有日志下载权限也能从页面/API 读到。
       - name: Surface test failures
         if: failure()
         shell: bash
         run: |
           if [ -f cargo-test.log ]; then
-            tail -150 cargo-test.log
-            {
-              echo "## cargo test 失败详情"
-              echo '```'
-              tail -150 cargo-test.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "(cargo-test.log 不存在)"
+            tail -20 cargo-test.log | sed 's/^/::error::/' || true
           fi
           exit 0
 
@@ -94,7 +86,11 @@ jobs:
           echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
       - name: Install Windows deps
         if: runner.os == 'Windows'
-        run: choco install nasm -y --no-progress
+        shell: bash
+        run: |
+          # vendored OpenSSL 需要 NASM 与 Strawberry Perl（与 release.yml 一致）。
+          choco install nasm strawberryperl -y --no-progress
+          echo "C:/Strawberry/perl/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.cache_key }}
@@ -115,21 +111,13 @@ jobs:
         run: |
           set -o pipefail
           cargo test --lib --tests --features ${{ matrix.features }} 2>&1 | tee cargo-test.log
-      # 失败时把现场写进日志与 job summary：没有日志下载权限也能在页面上看到。
+      # 失败时把末尾日志逐行写成 annotation：没有日志下载权限也能从页面/API 读到。
       - name: Surface test failures
         if: failure()
         shell: bash
         run: |
           if [ -f cargo-test.log ]; then
-            tail -150 cargo-test.log
-            {
-              echo "## cargo test 失败详情"
-              echo '```'
-              tail -150 cargo-test.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "(cargo-test.log 不存在)"
+            tail -20 cargo-test.log | sed 's/^/::error::/' || true
           fi
           exit 0
 
@@ -199,15 +187,7 @@ jobs:
         shell: bash
         run: |
           if [ -f db-matrix.log ]; then
-            tail -150 db-matrix.log
-            {
-              echo "## DB 矩阵失败详情"
-              echo '```'
-              tail -150 db-matrix.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "(db-matrix.log 不存在)"
+            tail -20 db-matrix.log | sed 's/^/::error::/' || true
           fi
           exit 0
 
