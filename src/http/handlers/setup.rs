@@ -15,7 +15,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::models::user::PERMISSION_SUPER_ADMIN;
-use crate::support::{hash, i18n, locale, options, storage, validation};
+use crate::support::{i18n, locale, options, storage, validation};
 
 /// 安装锁文件（PHP `storage_path('install.lock')`）。
 fn lock_path() -> std::path::PathBuf {
@@ -240,8 +240,7 @@ pub async fn finish(request: Request) -> laravel::Result<Response> {
     let now = storage::now_datetime();
     let last_sign_at = storage::datetime_string(now);
     let register_at = last_sign_at.clone();
-    let password_hash = hash::hash_password(&password, None)
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let password_hash = laravel::hash::make(&password).await?.into_string();
     let score = options::int_or("user_initial_score", 1000).await?;
     let permission = PERMISSION_SUPER_ADMIN;
 

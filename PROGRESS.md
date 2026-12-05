@@ -1,7 +1,7 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-12-05。
+> 最后更新：2026-12-05（数据层 + 哈希/存储全部走框架）。
 > 目标：Rust 1.99+ / `laravel-rust` 0.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
@@ -451,6 +451,22 @@
   更新包不校验 PHP 专属结构（`artisan`/Twig）；`/setup/finish` 不建表，需先跑 `migrate`；
   `/setup/database` 写入 `.env` 后需重启进程生效。
 - 验证：`cargo test` 74 单元 + 67 集成全绿，`cargo clippy --all-targets` 0 警告。
+
+### 2026-12-05（工具层收口：hash / storage 走框架）
+
+- **密码哈希**：`support/hash.rs` 不再自己实现 bcrypt，改用 `laravel::hash`
+  （`make` 输出 `$2y$`、`check` 兼容 `$2a$/$2b$`）。13 处调用点改为
+  `laravel::hash::make(..).await?.into_string()` / `laravel::hash::check(..).await`；
+  `bcrypt` 依赖从 `Cargo.toml` 移除。`BCRYPT_ROUNDS=4` 已在测试装配里，测试不再变慢。
+- **文件存储**：`support/storage.rs` 只保留「根目录 / 安装锁 / hash 校验 / 时间格式」，
+  读写删改全部委托框架 `laravel::storage`；`configure()` 里注册 `textures` 盘
+  （`TEXTURES_DIR` → `NEOSKIN_STORAGE_ROOT/textures` → `storage/textures`）。
+  调用点改成 `.await`，`texture.rs` 的三个同步辅助（`texture_file`/`avatar_for`/
+  `preview_for`）改为异步。
+- **`support/hash.rs` 保留**：SHA-256 纹理 hash、`random_hex`、`random_uuid`
+  （框架没有对应工具）。
+- 验证：`cargo fmt` / `clippy --all-targets` 零警告；`cargo test` = 72 lib +
+  2 db_matrix + 67 http 全绿。
 
 ### 2026-12-05（数据层收口：业务代码零裸 SQL）
 

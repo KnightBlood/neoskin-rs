@@ -37,6 +37,16 @@ pub fn configure() -> ApplicationBuilder {
                 crate::support::remember::set_app_key(key);
             }
             crate::support::app::set_from_config(config);
+
+            // 纹理盘：对应 PHP 的 `Storage::disk('textures')`。根目录取自
+            // `TEXTURES_DIR` / `NEOSKIN_STORAGE_ROOT`，测试装配会先覆盖成
+            // `target/test-storage`，所以这里读到的总是最终位置。
+            config.filesystems.add_disk(
+                "textures",
+                laravel::config::filesystems::LocalDisk::new(
+                    crate::support::storage::textures_dir(),
+                ),
+            );
         })
         .with_routing(|routing, _| {
             routing.web(routes::web).health("/__neoskin/health");

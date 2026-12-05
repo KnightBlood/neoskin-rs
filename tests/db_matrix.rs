@@ -12,7 +12,6 @@ use laravel::testing::prelude::*;
 
 use neoskin_rs::models::language_line::LanguageLine;
 use neoskin_rs::models::user::User;
-use neoskin_rs::support::hash::hash_password;
 use neoskin_rs::support::storage;
 
 #[laravel::test(app = neoskin_rs::testing::create)]
@@ -86,7 +85,10 @@ async fn reserved_columns_paging_and_user_roundtrip(app: Application) {
     // 布尔列必须绑定 bool：PostgreSQL 的 `boolean` 不接受整数表达式。
     // 时间列必须绑定 DateTime：PostgreSQL 的 `timestamp` 不接受 text（SQLite 宽容，
     // MySQL 会隐式转换，只有 PG 会直接报错）。
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     let stamp = "2026-12-01 08:00:00"
         .parse::<laravel::time::civil::DateTime>()
         .expect("时间");

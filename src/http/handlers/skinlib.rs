@@ -265,7 +265,7 @@ pub async fn delete(Params(tid): Params<String>, request: Request) -> laravel::R
         .count()
         .await? as i64;
     if remaining <= 1 {
-        let _ = storage::delete(&texture.hash);
+        let _ = storage::delete(&texture.hash).await;
     }
 
     db::table("textures")
@@ -571,8 +571,8 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
         .await
         .map_err(|error| laravel::Error::msg(format!("textures 插入失败：{error}")))?;
 
-    if !storage::exists(&digest) {
-        storage::write(&digest, &sanitized)?;
+    if !storage::exists(&digest).await {
+        storage::write(&digest, &sanitized).await?;
     }
 
     let score = user.score - cost;

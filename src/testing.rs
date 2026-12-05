@@ -86,19 +86,22 @@ pub fn tiny_png() -> Vec<u8> {
 ///
 /// 测试并行跑，多个线程会写同一个 hash；Windows 上并发写同一个文件会报
 /// 「拒绝访问」，所以这里加锁并跳过已存在的文件。
-pub fn install_sample_skin(hash: &str) -> i64 {
-    use std::sync::Mutex;
+pub async fn install_sample_skin(hash: &str) -> i64 {
+    use std::sync::OnceLock;
 
-    static WRITE: Mutex<()> = Mutex::new(());
+    use tokio::sync::Mutex;
 
-    let _guard = WRITE.lock().unwrap_or_else(|error| error.into_inner());
+    // 框架的写入是异步的，锁也要用异步锁，否则 future 不是 Send。
+    static WRITE: OnceLock<Mutex<()>> = OnceLock::new();
 
-    if let Some(size) = storage::size(hash) {
+    let _guard = WRITE.get_or_init(|| Mutex::new(())).lock().await;
+
+    if let Some(size) = storage::size(hash).await {
         return size as i64;
     }
 
     let png = sample_skin();
-    storage::write(hash, &png).expect("write sample skin");
+    storage::write(hash, &png).await.expect("write sample skin");
 
     png.len() as i64
 }

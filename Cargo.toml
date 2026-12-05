@@ -26,8 +26,6 @@ serde = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
-# 密码哈希：与 PHP `password_hash()` 的 bcrypt 互认。
-bcrypt = "0.19"
 sha2 = "0.11"
 hmac = "0.13"
 hex = "0.4"

@@ -16,7 +16,7 @@ use crate::models::user::{
     PERMISSION_ADMIN, PERMISSION_BANNED, PERMISSION_NORMAL, PERMISSION_SUPER_ADMIN, User,
 };
 use crate::support::api::{api_admin, require_admin};
-use crate::support::{api, hash, i18n, locale, query, storage, validation};
+use crate::support::{api, i18n, locale, query, storage, validation};
 
 /// 管理端每页条数（PHP `paginate(10)`）。
 const PER_PAGE: i64 = 10;
@@ -235,7 +235,7 @@ async fn set_password(target: &User, request: &Request) -> laravel::Result<Respo
         return Ok(validation::one("password", message));
     }
 
-    let hashed = hash::hash_password(&password, None)?;
+    let hashed = laravel::hash::make(&password).await?.into_string();
     let uid = target.uid;
     db::table("users")
         .filter(db::col("uid").eq(uid))

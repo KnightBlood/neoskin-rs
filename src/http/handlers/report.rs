@@ -255,7 +255,7 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
                     .count()
                     .await? as i64;
                 if remaining <= 1 {
-                    let _ = storage::delete(&texture.hash);
+                    let _ = storage::delete(&texture.hash).await;
                 }
                 db::table("textures")
                     .filter(db::col("tid").eq(texture.tid))

@@ -34,7 +34,8 @@ NeoSkinRS/
 │   │   ├── handlers/        # auth / user / player / skinlib / admin* / oauth / setup / spa ...
 │   │   └── middleware/      # translations 等
 │   ├── models/              # 表级查询（查询构造器 + db::FromRow，逐列对齐 PHP）
-│   ├── support/             # i18n、options、storage、skin/skin3d、hash、oauth、plugin、update、semver ...
+│   ├── support/             # i18n、options、storage（框架 textures 盘 + 时间格式）、skin/skin3d、
+│   │                        # hash（SHA-256/随机串）、oauth、plugin、update、semver ...
 │   └── testing.rs           # 测试装配（可用外部数据库跑矩阵）
 ├── database/migrations/     # 17 张表
 ├── resources/

@@ -28,7 +28,7 @@
 ## 2. 硬约束（不可破坏）
 
 1. **HTTP 接口零变更**：173 条路由的路径/方法/参数/响应结构与源完全一致。
-2. **数据完全兼容**：17 张表 + 存量数据 + bcrypt 密码（需 `$2y$` → `$2a$` 归一化）+ SHA-256 纹理 hash。
+2. **数据完全兼容**：17 张表 + 存量数据 + bcrypt 密码（框架 `laravel::hash` 输出 `$2y$`、兼容 `$2a$`/`$2b$`）+ SHA-256 纹理 hash。
 3. **插件清单契约**：`plugins/*/package.json` 字段、`plugins_enabled` 选项格式
    （`[{"name":..,"version":..}]`）、市场 registry 协议保持一致；Hook/Filter/Event
    等执行期 API 不移植（PHP 插件不可执行，见 D-001）。

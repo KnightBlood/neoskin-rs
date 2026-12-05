@@ -6,17 +6,18 @@ use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 
-use neoskin_rs::support::hash::hash_password;
-
 const SKIN_HASH: &str = "eb1ec525d65ba17f27e06844fc091e9eb62d855de356d2485943368537dee348";
 
 /// 造一个用户 + 角色 + 纹理（64×64 PNG），返回 (uid, tid)。
 async fn seed_player() -> (i64, i64) {
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     let now = "2026-12-01 08:00:00";
 
     // 纹理内容真的落到存储目录，图片端点才有东西可读。
-    let skin_size = (neoskin_rs::testing::install_sample_skin(SKIN_HASH) + 1023) / 1024;
+    let skin_size = (neoskin_rs::testing::install_sample_skin(SKIN_HASH).await + 1023) / 1024;
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
@@ -56,7 +57,7 @@ async fn seed_player() -> (i64, i64) {
 /// 需要断言「文件是否被删」的用例必须用独占的 hash。
 async fn unique_hash(tid: i64, salt: &str) -> String {
     let hash = neoskin_rs::support::hash::sha256_hex(salt.as_bytes());
-    neoskin_rs::testing::install_sample_skin(&hash);
+    neoskin_rs::testing::install_sample_skin(&hash).await;
     db::query!("UPDATE textures SET hash = {hash} WHERE tid = {tid}")
         .update()
         .await
@@ -548,7 +549,7 @@ async fn skinlib_upload_creates_texture_and_charges_score(app: Application) {
     assert_eq!(texture.uploader, before.uid);
     assert_eq!(texture.public, 1);
     // 上传后文件真的落盘。
-    assert!(neoskin_rs::support::storage::exists(&texture.hash));
+    assert!(neoskin_rs::support::storage::exists(&texture.hash).await);
 
     // 公开材质 `score_per_storage` 默认值是 `true`（PHP 遗留），按 0 解析 → 不扣分。
     let after = neoskin_rs::models::user::User::find_by_email("steve@example.com")
@@ -614,7 +615,10 @@ async fn texture_management_requires_ownership(app: Application) {
     let (_uid, tid) = seed_player().await;
 
     // 另一个用户：rename 应 403。
-    let other = hash_password("password", Some(4)).expect("hash");
+    let other = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
@@ -708,7 +712,7 @@ async fn texture_rename_type_privacy_and_delete(app: Application) {
             .expect("query")
             .is_none()
     );
-    assert!(!neoskin_rs::support::storage::exists(&unique));
+    assert!(!neoskin_rs::support::storage::exists(&unique).await);
 }
 
 // ---------------------------------------------------------------------------
@@ -794,10 +798,7 @@ async fn user_password_change_requires_current_password(app: Application) {
         .await
         .expect("query")
         .expect("user");
-    assert!(neoskin_rs::support::hash::verify_password(
-        &user.password,
-        "new-secret-123"
-    ));
+    assert!(laravel::hash::check("new-secret-123", &user.password).await);
 }
 
 #[laravel::test(app = neoskin_rs::testing::create)]
@@ -953,7 +954,10 @@ async fn player_crud_roundtrip(app: Application) {
 async fn player_endpoints_reject_foreign_players(app: Application) {
     let _ = seed_player().await;
 
-    let other_hash = hash_password("password", Some(4)).expect("hash");
+    let other_hash = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
@@ -1021,7 +1025,10 @@ async fn player_endpoints_respect_bearer_scope(app: Application) {
 
 /// 造一个管理员账号（`permission = 2`），返回 uid。
 async fn seed_admin() -> i64 {
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     let now = "2026-12-01 08:00:00";
 
     db::query!(
@@ -1269,7 +1276,7 @@ async fn report_review_delete_removes_texture(app: Application) {
 
     // 材质被删除，文件也从存储里清掉。
     app.get("/skinlib/info/1").await.assert_not_found();
-    assert!(!neoskin_rs::support::storage::exists(&unique));
+    assert!(!neoskin_rs::support::storage::exists(&unique).await);
 }
 
 #[laravel::test(app = neoskin_rs::testing::create)]
@@ -1572,7 +1579,10 @@ fn extract_auth_token(html: &str) -> String {
 /// 直接建一个 OAuth 客户端，返回 (client_id, 明文密钥)。
 async fn seed_client(uid: i64, name: &str, redirect: &str) -> (i64, String) {
     let secret = "client-secret-1234567890abcdefgh";
-    let hashed = hash_password(secret, Some(4)).expect("hash secret");
+    let hashed = laravel::hash::make(secret)
+        .await
+        .expect("hash secret")
+        .into_string();
     let now = "2026-12-01 08:00:00";
     db::query!(
         "INSERT INTO oauth_clients (user_id, name, secret, redirect, personal_access_client, \
@@ -2010,7 +2020,10 @@ async fn forgot_reports_disabled_when_mail_unconfigured(app: Application) {
 #[laravel::test(app = neoskin_rs::testing::create)]
 async fn bind_email_and_verify_flow(app: Application) {
     seed_player().await;
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     let now = "2026-12-01 08:00:00";
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
@@ -2155,7 +2168,10 @@ async fn admin_chart_covers_last_31_days(app: Application) {
     // 今天注册的用户一定会落进窗口的最后一格。
     let now = neoskin_rs::support::storage::now_datetime();
     let now_text = neoskin_rs::support::storage::datetime_string(now);
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
          last_sign_at, register_at, verified, verification_token) \
@@ -2548,7 +2564,10 @@ async fn admin_users_permission_rules(app: Application) {
 
 /// 造一个指定权限的用户。
 async fn seed_admin_with(email: &str, permission: i64) -> i64 {
-    let password = hash_password("password", Some(4)).expect("hash");
+    let password = laravel::hash::make("password")
+        .await
+        .expect("hash")
+        .into_string();
     let now = "2026-12-01 08:00:00";
     db::query!(
         "INSERT INTO users (email, nickname, score, avatar, password, ip, is_dark_mode, permission, \
