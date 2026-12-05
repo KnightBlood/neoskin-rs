@@ -11,7 +11,7 @@
 
 - **语言**：Rust 1.99+（CI 用 1.100.1）
 - **框架**：`laravel-rust` 0.2（axum + SQLx，Laravel 13 风格）
-- **数据层**：`laravel::db`（`db::query!` / 查询构造器 / `db::model!`），迁移用 `database/migrations`
+- **数据层**：`laravel::db` 查询构造器（`db::table` / `col(..)` / `values!`）+ `db::FromRow`，迁移用 `database/migrations`；业务代码不含裸 SQL
 - **数据库**：SQLite / MySQL / MariaDB / PostgreSQL（SQL Server 待框架提供驱动）
 - **认证**：Session + Cookie、remember cookie、CSRF、OAuth2（Passport 兼容，RS256 + `oauth_access_tokens`）
 - **模板**：MiniJinja（`laravel::view`），保持 PHP 侧的 Twig 契约
@@ -33,7 +33,7 @@ NeoSkinRS/
 │   ├── http/
 │   │   ├── handlers/        # auth / user / player / skinlib / admin* / oauth / setup / spa ...
 │   │   └── middleware/      # translations 等
-│   ├── models/              # 表模型（db::FromRow，逐列对齐 PHP）
+│   ├── models/              # 表级查询（查询构造器 + db::FromRow，逐列对齐 PHP）
 │   ├── support/             # i18n、options、storage、skin/skin3d、hash、oauth、plugin、update、semver ...
 │   └── testing.rs           # 测试装配（可用外部数据库跑矩阵）
 ├── database/migrations/     # 17 张表

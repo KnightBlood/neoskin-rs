@@ -78,11 +78,11 @@ CI：`.github/workflows/ci.yml` 的 `db-matrix` job 起 MySQL 8.4 / MariaDB 11.8
 
 | 方言 | 差异 | 处理 |
 | --- | --- | --- |
-| PostgreSQL | `public` 是 schema 关键字，裸写列名会被当成 schema | `textures` 相关查询全部改走查询构造器 `db::table(..)` |
+| PostgreSQL | `public` 是 schema 关键字，裸写列名会被当成 schema | 业务查询一律走构造器 `db::table(..)`，由它按方言给标识符加引号 |
 | PostgreSQL | `boolean` 列不接受整数表达式 | 布尔绑定 `bool`，不要用 `0`/`1` |
 | PostgreSQL | `timestamp without time zone` 不接受 text 表达式 | 时间绑定 `DateTime`，不要绑字符串 |
-| PostgreSQL（`db::query!`） | `{}` 占位只接受标识符/字段路径，不接受字面量 `{true}` | 先 `let on = true;` 再 `{on}` |
-| MySQL / MariaDB | `group` / `key` 是保留字 | 查询构造器自动加引号；`db::query!` 只收字面量 SQL，涉及保留字时改构造器 |
+| PostgreSQL（裸查询） | `{}` 占位只接受标识符/字段路径，不接受字面量 `{true}` | 业务代码已无裸 SQL；安装向导的 `SELECT 1` 探测不涉及绑定值 |
+| MySQL / MariaDB | `group` / `key`（以及 `type` / `public`）是保留字 | 全部走查询构造器，自动加引号；不要再为这些表写裸 SQL |
 | MySQL / MariaDB | 无 `CREATE INDEX IF NOT EXISTS` | 迁移里先查后建 |
 | SQLite | 对类型极其宽容（text 写进 timestamp、整数写进 boolean 都能过） | 不能靠 SQLite 验证方言问题，矩阵必须跑真库 |
 | SQL Server | `laravel-rust` 无驱动的 | 不在支持范围；连接串返回明确的「暂不支持」 |

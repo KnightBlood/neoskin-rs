@@ -14,9 +14,7 @@ pub const VERSION: &str = "6.0.11_patch";
 /// 写入默认选项（幂等）。
 #[command("neoskin:install")]
 pub async fn install(console: &mut Console) -> laravel::Result<()> {
-    let exists = db::query!("SELECT COUNT(*) FROM options")
-        .scalar::<i64>()
-        .await;
+    let exists = db::table("options").count().await;
 
     if exists.is_err() {
         console.warn("options 表不存在：请先运行 `migrate`。");

@@ -260,15 +260,16 @@ pub async fn delete(Params(tid): Params<String>, request: Request) -> laravel::R
         Err(response) => return Ok(response),
     };
 
-    let remaining = db::query!("SELECT COUNT(*) FROM textures WHERE hash = {texture.hash}")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
+    let remaining = db::table("textures")
+        .filter(db::col("hash").eq(texture.hash.as_str()))
+        .count()
+        .await? as i64;
     if remaining <= 1 {
         let _ = storage::delete(&texture.hash);
     }
 
-    laravel::db::query!("DELETE FROM textures WHERE tid = {tid}")
+    db::table("textures")
+        .filter(db::col("tid").eq(tid))
         .delete()
         .await?;
 
@@ -327,8 +328,9 @@ pub async fn privacy(Params(tid): Params<String>, request: Request) -> laravel::
 
     let uid = uploader.uid;
     let score = uploader.score + diff;
-    laravel::db::query!("UPDATE users SET score = {score} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { score: score })
         .await?;
     let new_public = if texture.public != 0 { 0 } else { 1 };
     // `public` 是 PostgreSQL 保留字，走构造器让标识符带上方言引号。
@@ -369,8 +371,9 @@ pub async fn rename(Params(tid): Params<String>, request: Request) -> laravel::R
         return Ok(validation::one("name", message));
     }
 
-    laravel::db::query!("UPDATE textures SET name = {name} WHERE tid = {tid}")
-        .update()
+    db::table("textures")
+        .filter(db::col("tid").eq(tid))
+        .update(db::values! { name: name.as_str() })
         .await?;
 
     let mut params = Map::new();
@@ -402,8 +405,9 @@ pub async fn set_type(Params(tid): Params<String>, request: Request) -> laravel:
         ));
     }
 
-    laravel::db::query!("UPDATE textures SET type = {texture_type} WHERE tid = {tid}")
-        .update()
+    db::table("textures")
+        .filter(db::col("tid").eq(tid))
+        .update(db::values! { "type": texture_type.as_str() })
         .await?;
 
     let mut params = Map::new();
@@ -550,42 +554,39 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
     let uploader = user.uid;
     let upload_at = crate::support::storage::now_datetime();
     // `type` 是 Rust 关键字、`public` 是 PostgreSQL 保留字，都用字面量键交给构造器加引号。
-    db::table("textures")
-        .insert(db::values! {
-            "name": name.clone(),
-            "type": texture_type.clone(),
-            "hash": digest.clone(),
-            "size": file_size,
-            "uploader": uploader,
-            "public": public_flag,
-            "upload_at": upload_at,
-            "likes": 1i64,
-        })
-        .await?;
-
-    // `insert_returning_id` 需要 SQL 自带 `RETURNING`（MySQL 不支持），
-    // 这里用「同 hash + 同上传者」回查，跨三种库一致。
-    let tid = db::query!(
-        "SELECT tid FROM textures WHERE hash = {digest} AND uploader = {uploader} \
-         ORDER BY tid DESC LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::Error::msg("textures 插入后查不到自增 ID"))?;
+    let tid = db::table("textures")
+        .insert_get_id(
+            db::values! {
+                "name": name.clone(),
+                "type": texture_type.clone(),
+                "hash": digest.clone(),
+                "size": file_size,
+                "uploader": uploader,
+                "public": public_flag,
+                "upload_at": upload_at,
+                "likes": 1i64,
+            },
+            "tid",
+        )
+        .await
+        .map_err(|error| laravel::Error::msg(format!("textures 插入失败：{error}")))?;
 
     if !storage::exists(&digest) {
         storage::write(&digest, &sanitized)?;
     }
 
     let score = user.score - cost;
-    laravel::db::query!("UPDATE users SET score = {score} WHERE uid = {uploader}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uploader))
+        .update(db::values! { score: score })
         .await?;
-    laravel::db::query!(
-        "INSERT INTO user_closet (user_uid, texture_tid, item_name) VALUES ({uploader}, {tid}, {name})"
-    )
-    .insert()
-    .await?;
+    db::table("user_closet")
+        .insert(db::values! {
+            user_uid: uploader,
+            texture_tid: tid,
+            item_name: name.as_str(),
+        })
+        .await?;
 
     let mut params = Map::new();
     params.insert("name".into(), json!(name));

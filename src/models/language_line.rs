@@ -65,9 +65,7 @@ impl LanguageLine {
 
         Ok(lines)
     }
-}
 
-impl LanguageLine {
     fn query() -> db::Builder {
         db::table("language_lines").select(COLUMNS)
     }

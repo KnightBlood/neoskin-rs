@@ -111,6 +111,7 @@ pub async fn database(request: Request) -> laravel::Result<Response> {
 
     if *request.method() == laravel::http::Method::GET {
         // 现有配置能连上就直接进下一步（PHP 同样逻辑）。
+        // 连通性探测没有表可查，用框架的裸查询宏（不是业务 SQL）。
         if db::query!("SELECT 1").scalar::<i64>().await.is_ok() {
             return Ok(Redirect::to("/setup/info").into_response());
         }
@@ -224,11 +225,7 @@ pub async fn finish(request: Request) -> laravel::Result<Response> {
     }
 
     // 建表由 `migrate` 负责，这里只要求表已就绪。
-    if db::query!("SELECT COUNT(*) FROM users")
-        .scalar::<i64>()
-        .await
-        .is_err()
-    {
+    if db::table("users").count().await.is_err() {
         return Ok(info_form(
             &locale_code,
             Some("数据库尚未初始化，请先运行 `cargo run -- migrate`，然后刷新本页。"),
@@ -250,14 +247,24 @@ pub async fn finish(request: Request) -> laravel::Result<Response> {
 
     let dark_mode = false;
     let verified = true;
-    db::query!(
-        "INSERT INTO users (email, nickname, locale, score, avatar, password, ip, is_dark_mode, \
-         permission, last_sign_at, register_at, verified, verification_token, remember_token) \
-         VALUES ({email}, {nickname}, NULL, {score}, 0, {password_hash}, {ip}, {dark_mode}, \
-                 {permission}, {last_sign_at}, {register_at}, {verified}, '', NULL)"
-    )
-    .insert()
-    .await?;
+    db::table("users")
+        .insert(db::values! {
+            email: email,
+            nickname: nickname,
+            locale: Option::<String>::None,
+            score: score,
+            avatar: 0,
+            password: password_hash,
+            ip: ip,
+            is_dark_mode: dark_mode,
+            permission: permission,
+            last_sign_at: last_sign_at,
+            register_at: register_at,
+            verified: verified,
+            verification_token: "",
+            remember_token: Option::<String>::None,
+        })
+        .await?;
 
     std::fs::write(lock_path(), "")?;
 
@@ -431,6 +438,7 @@ async fn probe(url: &str) -> Result<(), String> {
 
     let result = manager
         .using_connection("setup", async {
+            // 同上：只探测连接是否可用。
             db::query!("SELECT 1").scalar::<i64>().await
         })
         .await;

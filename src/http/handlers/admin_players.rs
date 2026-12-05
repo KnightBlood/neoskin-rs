@@ -153,8 +153,9 @@ async fn rename(player: &Player, request: &Request) -> laravel::Result<Response>
 
     let pid = player.pid;
     let now = storage::now_datetime();
-    db::query!("UPDATE players SET name = {name}, last_modified = {now} WHERE pid = {pid}")
-        .update()
+    db::table("players")
+        .filter(db::col("pid").eq(pid))
+        .update(db::values! { name: name.as_str(), last_modified: now })
         .await?;
 
     let mut params = Map::new();
@@ -182,8 +183,9 @@ async fn transfer(player: &Player, request: &Request) -> laravel::Result<Respons
 
     let pid = player.pid;
     let now = storage::now_datetime();
-    db::query!("UPDATE players SET uid = {uid}, last_modified = {now} WHERE pid = {pid}")
-        .update()
+    db::table("players")
+        .filter(db::col("pid").eq(pid))
+        .update(db::values! { uid: uid, last_modified: now })
         .await?;
 
     let mut params = Map::new();
@@ -231,13 +233,14 @@ async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Resp
 
     let pid = player.pid;
     let now = storage::now_datetime();
+    let players = db::table("players").filter(db::col("pid").eq(pid));
     if kind == "skin" {
-        db::query!("UPDATE players SET tid_skin = {tid}, last_modified = {now} WHERE pid = {pid}")
-            .update()
+        players
+            .update(db::values! { tid_skin: tid, last_modified: now })
             .await?;
     } else {
-        db::query!("UPDATE players SET tid_cape = {tid}, last_modified = {now} WHERE pid = {pid}")
-            .update()
+        players
+            .update(db::values! { tid_cape: tid, last_modified: now })
             .await?;
     }
 
@@ -254,7 +257,8 @@ async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Resp
 async fn destroy(player: &Player, request: &Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(request, request.session().ok());
     let pid = player.pid;
-    db::query!("DELETE FROM players WHERE pid = {pid}")
+    db::table("players")
+        .filter(db::col("pid").eq(pid))
         .delete()
         .await?;
 
@@ -398,12 +402,13 @@ async fn closet_add(target: &User, request: &Request) -> laravel::Result<Respons
 
     let uid = target.uid;
     let item_name = texture.name.clone();
-    db::query!(
-        "INSERT INTO user_closet (user_uid, texture_tid, item_name) \
-         VALUES ({uid}, {tid}, {item_name})"
-    )
-    .insert()
-    .await?;
+    db::table("user_closet")
+        .insert(db::values! {
+            user_uid: uid,
+            texture_tid: tid,
+            item_name: item_name.as_str(),
+        })
+        .await?;
 
     let mut params = Map::new();
     params.insert("name".into(), json!(texture.name));
@@ -427,7 +432,8 @@ async fn closet_remove(target: &User, request: &Request) -> laravel::Result<Resp
     }
 
     let uid = target.uid;
-    db::query!("DELETE FROM user_closet WHERE user_uid = {uid} AND texture_tid = {tid}")
+    db::table("user_closet")
+        .filter(db::col("user_uid").eq(uid) & db::col("texture_tid").eq(tid))
         .delete()
         .await?;
 

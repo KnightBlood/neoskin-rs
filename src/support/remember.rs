@@ -10,7 +10,7 @@
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::cookie::{Cookie, SameSite};
-use laravel::db;
+use laravel::db::{self, col, values};
 use laravel::time::ToSpan;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
@@ -74,10 +74,11 @@ pub fn random_token() -> String {
         .collect()
 }
 
-/// 写入新的 `remember_token`（参数化查询，token 只含字母数字）。
+/// 写入新的 `remember_token`（token 只含字母数字）。
 pub async fn store_token(uid: i64, token: &str) -> laravel::Result<()> {
-    db::query!("UPDATE users SET remember_token = {token} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(col("uid").eq(uid))
+        .update(values! { remember_token: token })
         .await?;
 
     Ok(())

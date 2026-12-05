@@ -47,7 +47,7 @@
 | --- | --- |
 | Rust | 1.99+（`rust-version`；CI 用 1.100.1） |
 | 框架 | `laravel-rust` 0.2（axum + SQLx，Laravel 13 风格） |
-| 数据层 | `laravel::db`（`db::query!` / 查询构造器 / `db::model!`），不再有 SeaORM |
+| 数据层 | `laravel::db` 查询构造器（`db::table` / `col(..)` / `values!`）+ `db::FromRow` 映射；业务代码零裸 SQL，不再有 SeaORM |
 | 数据库 | SQLite / MySQL / MariaDB / PostgreSQL；SQL Server 待框架提供 `database-sqlserver` |
 | 模板 | MiniJinja（`laravel::view`），保持 Twig 契约 |
 | 前端 | legacy `public/app` + 共享 `public/app-next`（React 19 / Vite 8，`FRONTEND_MODE=legacy\|next`） |

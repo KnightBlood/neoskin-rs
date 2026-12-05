@@ -367,12 +367,18 @@ pub async fn bearer_token(request: &Request) -> laravel::Result<Option<AccessTok
     };
 
     // Passport 把 scopes 存成 JSON 数组文本；revoked 是布尔列。
-    let row = laravel::db::query!(
-        "SELECT user_id, client_id, name, scopes, revoked, expires_at \
-         FROM oauth_access_tokens WHERE id = {jti}"
-    )
-    .select_one_as::<AccessTokenRow>()
-    .await?;
+    let row: Option<AccessTokenRow> = laravel::db::table("oauth_access_tokens")
+        .select([
+            "user_id",
+            "client_id",
+            "name",
+            "scopes",
+            "revoked",
+            "expires_at",
+        ])
+        .filter(laravel::db::col("id").eq(jti.as_str()))
+        .first()
+        .await?;
 
     let Some(row) = row else { return Ok(None) };
     if row.revoked != 0 {

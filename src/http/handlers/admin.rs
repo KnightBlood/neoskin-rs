@@ -164,22 +164,11 @@ pub async fn page_shell(request: Request) -> laravel::Result<Response> {
 
 /// `(users, players, textures, storage)`；`storage` 单位是 KB（与 `textures.size` 一致）。
 async fn totals() -> laravel::Result<(i64, i64, i64, i64)> {
-    let users = db::query!("SELECT COUNT(*) FROM users")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-    let players = db::query!("SELECT COUNT(*) FROM players")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-    let textures = db::query!("SELECT COUNT(*) FROM textures")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-    let storage = db::query!("SELECT COALESCE(SUM(size), 0) FROM textures")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
+    let users = db::table("users").count().await? as i64;
+    let players = db::table("players").count().await? as i64;
+    let textures = db::table("textures").count().await? as i64;
+    // `sum` 在无行时返回 `None`（对应 SQL 的 `SUM` 语义）。
+    let storage = db::table("textures").sum::<i64>("size").await?.unwrap_or(0);
 
     Ok((users, players, textures, storage))
 }
@@ -239,11 +228,15 @@ pub async fn chart(request: Request) -> laravel::Result<Response> {
     let (year, month, day) = storage::civil_from_days(start_days);
     let start = format!("{year:04}-{month:02}-{day:02} 00:00:00");
 
-    let registrations = db::query!("SELECT register_at FROM users WHERE register_at >= {start}")
-        .select_as::<laravel::time::civil::DateTime>()
+    let registrations: Vec<laravel::time::civil::DateTime> = db::table("users")
+        .select(["register_at"])
+        .filter(db::col("register_at").ge(start.as_str()))
+        .get()
         .await?;
-    let uploads = db::query!("SELECT upload_at FROM textures WHERE upload_at >= {start}")
-        .select_as::<laravel::time::civil::DateTime>()
+    let uploads: Vec<laravel::time::civil::DateTime> = db::table("textures")
+        .select(["upload_at"])
+        .filter(db::col("upload_at").ge(start.as_str()))
+        .get()
         .await?;
     let registrations = count_by_day(registrations).await;
     let uploads = count_by_day(uploads).await;
