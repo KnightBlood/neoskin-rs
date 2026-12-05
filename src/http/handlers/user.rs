@@ -70,8 +70,9 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             }
 
             let uid = user.uid;
-            db::query!("UPDATE users SET nickname = {nickname} WHERE uid = {uid}")
-                .update()
+            db::table("users")
+                .filter(db::col("uid").eq(uid))
+                .update(db::values! { nickname: nickname.as_str() })
                 .await?;
 
             let mut params = Map::new();
@@ -115,8 +116,9 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             let hashed = hash::hash_password(&body.new_password, None)
                 .map_err(|error| laravel::Error::msg(error.to_string()))?;
             let uid = user.uid;
-            db::query!("UPDATE users SET password = {hashed} WHERE uid = {uid}")
-                .update()
+            db::table("users")
+                .filter(db::col("uid").eq(uid))
+                .update(db::values! { password: hashed.as_str() })
                 .await?;
 
             // 与 PHP 一致：改密后强制重新登录。
@@ -144,10 +146,10 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
                 ));
             }
 
-            let taken = db::query!("SELECT COUNT(*) FROM users WHERE email = {email}")
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0);
+            let taken = db::table("users")
+                .filter(db::col("email").eq(email.as_str()))
+                .count()
+                .await?;
             if taken > 0 {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.email.existed", None),
@@ -163,8 +165,9 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             }
 
             let uid = user.uid;
-            db::query!("UPDATE users SET email = {email} WHERE uid = {uid}")
-                .update()
+            db::table("users")
+                .filter(db::col("uid").eq(uid))
+                .update(db::values! { email: email.as_str() })
                 .await?;
             if let Ok(session) = request.session() {
                 let _ = crate::support::auth::logout(session);
@@ -190,7 +193,8 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             }
 
             let uid = user.uid;
-            db::query!("DELETE FROM users WHERE uid = {uid}")
+            db::table("users")
+                .filter(db::col("uid").eq(uid))
                 .delete()
                 .await?;
             if let Ok(session) = request.session() {
@@ -248,8 +252,9 @@ pub async fn set_avatar(request: Request) -> laravel::Result<Response> {
     }
 
     let uid = user.uid;
-    db::query!("UPDATE users SET avatar = {tid} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { avatar: tid })
         .await?;
 
     Ok(api::success(
@@ -265,15 +270,15 @@ pub async fn score_info(request: Request) -> laravel::Result<Response> {
         Err(response) => return Ok(response),
     };
 
-    let players = db::query!("SELECT COUNT(*) FROM players WHERE uid = {user.uid}")
-        .scalar::<i64>()
+    let players = db::table("players")
+        .filter(db::col("uid").eq(user.uid))
+        .count()
+        .await? as i64;
+    let storage_used = db::table("textures")
+        .filter(db::col("uploader").eq(user.uid))
+        .sum::<i64>("size")
         .await?
         .unwrap_or(0);
-    let storage_used =
-        db::query!("SELECT COALESCE(SUM(size), 0) FROM textures WHERE uploader = {user.uid}")
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0);
 
     Ok(Json(json!({
         "user": {
@@ -325,8 +330,9 @@ pub async fn sign(request: Request) -> laravel::Result<Response> {
 
     let score = user.score + acquired;
     let uid = user.uid;
-    db::query!("UPDATE users SET score = {score}, last_sign_at = {now} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { score: score, last_sign_at: now })
         .await?;
 
     let mut params = Map::new();
@@ -369,8 +375,9 @@ pub async fn dark_mode(request: Request) -> laravel::Result<Response> {
 
     let uid = user.uid;
     let next = !user.is_dark_mode;
-    db::query!("UPDATE users SET is_dark_mode = {next} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { is_dark_mode: next })
         .await?;
 
     Ok("".to_string().with_status(204))

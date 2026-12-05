@@ -60,13 +60,11 @@ async fn known_scope(name: &str) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    Ok(
-        db::query!("SELECT COUNT(*) FROM scopes WHERE name = {name}")
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0)
-            > 0,
-    )
+    Ok(db::table("scopes")
+        .filter(db::col("name").eq(name))
+        .count()
+        .await?
+        > 0)
 }
 
 /// `GET /oauth/scopes`：`[{id, description}]`（description 是语言包 key）。
@@ -76,8 +74,10 @@ pub async fn scopes() -> laravel::Result<Response> {
         .map(|(name, key)| (name.to_string(), key.to_string()))
         .collect();
 
-    let rows: Vec<ScopeRow> = db::query!("SELECT name, description FROM scopes ORDER BY name")
-        .select_as()
+    let rows: Vec<ScopeRow> = db::table("scopes")
+        .select(["name", "description"])
+        .order_by(db::col("name"))
+        .get()
         .await?;
     for row in rows {
         if !all.iter().any(|(name, _)| *name == row.name) {

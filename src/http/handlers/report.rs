@@ -40,13 +40,15 @@ async fn add_score(uid: i64, delta: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let current = db::query!("SELECT score FROM users WHERE uid = {uid}")
-        .scalar::<i64>()
+    let current = db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .value::<i64>("score")
         .await?
         .unwrap_or(0);
     let score = current + delta;
-    db::query!("UPDATE users SET score = {score} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { score: score })
         .await?;
 
     Ok(())
@@ -248,15 +250,15 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
     if action == "delete" {
         match Texture::find_by_id(current.tid).await? {
             Some(texture) => {
-                let remaining =
-                    db::query!("SELECT COUNT(*) FROM textures WHERE hash = {texture.hash}")
-                        .scalar::<i64>()
-                        .await?
-                        .unwrap_or(0);
+                let remaining = db::table("textures")
+                    .filter(db::col("hash").eq(texture.hash.as_str()))
+                    .count()
+                    .await? as i64;
                 if remaining <= 1 {
                     let _ = storage::delete(&texture.hash);
                 }
-                db::query!("DELETE FROM textures WHERE tid = {texture.tid}")
+                db::table("textures")
+                    .filter(db::col("tid").eq(texture.tid))
                     .delete()
                     .await?;
             }
@@ -289,8 +291,9 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
 
         let permission = PERMISSION_BANNED;
         let uid = uploader.uid;
-        db::query!("UPDATE users SET permission = {permission} WHERE uid = {uid}")
-            .update()
+        db::table("users")
+            .filter(db::col("uid").eq(uid))
+            .update(db::values! { permission: permission })
             .await?;
     }
 

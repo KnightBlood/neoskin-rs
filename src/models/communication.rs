@@ -6,7 +6,7 @@
 //! `notifications.data` 是文本列（三种方言都没有 JSON 提取函数），凡是要按
 //! JSON 里的字段过滤的地方，都把候选行读进内存再在 Rust 侧判断。
 
-use laravel::db;
+use laravel::db::{self, col, values};
 use laravel::time::civil::DateTime;
 use serde_json::Value;
 
@@ -37,6 +37,24 @@ pub struct Communication {
     pub updated_at: Option<DateTime>,
 }
 
+/// 表里的列（顺序与迁移一致）。
+const COLUMNS: [&str; 14] = [
+    "id",
+    "title",
+    "kind",
+    "status",
+    "locale",
+    "editor",
+    "source",
+    "blocks",
+    "audience",
+    "author_id",
+    "delivery_token",
+    "published_at",
+    "created_at",
+    "updated_at",
+];
+
 /// 写入用的字段集合（`id` 之外的所有列）。
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
@@ -54,14 +72,12 @@ pub struct Draft {
 }
 
 impl Communication {
+    fn query() -> db::Builder {
+        db::table("communications").select(COLUMNS)
+    }
+
     pub async fn find(id: i64) -> laravel::Result<Option<Self>> {
-        db::query!(
-            "SELECT id, title, kind, status, locale, editor, source, blocks, audience, \
-             author_id, delivery_token, published_at, created_at, updated_at \
-             FROM communications WHERE id = {id} LIMIT 1"
-        )
-        .select_one_as()
-        .await
+        Self::query().filter(col("id").eq(id)).first().await
     }
 
     /// PHP `Communications::currentAnnouncement()`：该语言下最新的公告。
@@ -69,49 +85,44 @@ impl Communication {
     /// 排序沿用 PHP：`updated_at DESC, kind ASC, id DESC`，
     /// 且 `kind = 'both'` 的记录只有在已发布时才算公告。
     pub async fn latest_announcement(locale: &str) -> laravel::Result<Option<Self>> {
-        db::query!(
-            "SELECT id, title, kind, status, locale, editor, source, blocks, audience, \
-             author_id, delivery_token, published_at, created_at, updated_at \
-             FROM communications \
-             WHERE locale = {locale} \
-               AND (kind = 'announcement' OR (kind = 'both' AND status = 'published')) \
-             ORDER BY updated_at DESC, kind, id DESC LIMIT 1"
-        )
-        .select_one_as()
-        .await
+        Self::query()
+            .filter(
+                col("locale").eq(locale)
+                    & (col("kind").eq(ANNOUNCEMENT)
+                        | (col("kind").eq(BOTH) & col("status").eq(PUBLISHED))),
+            )
+            .order_by(col("updated_at").desc())
+            .order_by(col("kind"))
+            .order_by(col("id").desc())
+            .first()
+            .await
     }
 
     /// 站内信列表的总条数（`kind in ('message','both')`）。
     pub async fn count_messages() -> laravel::Result<i64> {
-        Ok(
-            db::query!("SELECT COUNT(*) FROM communications WHERE kind IN ('message', 'both')")
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0),
-        )
+        Ok(db::table("communications")
+            .filter(col("kind").is_in(vec![MESSAGE, BOTH]))
+            .count()
+            .await? as i64)
     }
 
     /// 站内信列表的一页（新的在前）。
     pub async fn page_messages(limit: i64, offset: i64) -> laravel::Result<Vec<Self>> {
-        db::query!(
-            "SELECT id, title, kind, status, locale, editor, source, blocks, audience, \
-             author_id, delivery_token, published_at, created_at, updated_at \
-             FROM communications WHERE kind IN ('message', 'both') \
-             ORDER BY id DESC LIMIT {limit} OFFSET {offset}"
-        )
-        .select_as()
-        .await
+        Self::query()
+            .filter(col("kind").is_in(vec![MESSAGE, BOTH]))
+            .order_by(col("id").desc())
+            .limit(limit.max(0) as u64)
+            .offset(offset.max(0) as u64)
+            .get()
+            .await
     }
 
     /// 关联到某条 `both` 通信的公告记录（PHP `audience->communication_id`）。
     pub async fn announcements_of(origin: i64) -> laravel::Result<Vec<Self>> {
-        let rows: Vec<Self> = db::query!(
-            "SELECT id, title, kind, status, locale, editor, source, blocks, audience, \
-             author_id, delivery_token, published_at, created_at, updated_at \
-             FROM communications WHERE kind = 'announcement'"
-        )
-        .select_as()
-        .await?;
+        let rows: Vec<Self> = Self::query()
+            .filter(col("kind").eq(ANNOUNCEMENT))
+            .get()
+            .await?;
 
         Ok(rows
             .into_iter()
@@ -121,7 +132,7 @@ impl Communication {
             .collect())
     }
 
-    /// 插入一条记录并回查自增 id（MySQL 不支持 `RETURNING`）。
+    /// 插入一条记录并取回自增 id（MySQL 没有 `RETURNING`，由驱动分别处理）。
     pub async fn insert(draft: &Draft) -> laravel::Result<i64> {
         let Draft {
             title,
@@ -138,23 +149,26 @@ impl Communication {
         } = draft.clone();
         let now = crate::support::storage::now_datetime();
 
-        db::query!(
-            "INSERT INTO communications \
-             (title, kind, status, locale, editor, source, blocks, audience, author_id, \
-              delivery_token, published_at, created_at, updated_at) \
-             VALUES ({title}, {kind}, {status}, {locale}, {editor}, {source}, {blocks}, {audience}, \
-                     {author_id}, {delivery_token}, {published_at}, {now}, {now})"
-        )
-        .insert()
-        .await?;
-
-        Ok(db::query!(
-            "SELECT id FROM communications WHERE title = {title} AND kind = {kind} \
-             AND locale = {locale} AND created_at = {now} ORDER BY id DESC LIMIT 1"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or_default())
+        db::table("communications")
+            .insert_get_id(
+                values! {
+                    title: title,
+                    kind: kind,
+                    status: status,
+                    locale: locale,
+                    editor: editor,
+                    source: source,
+                    blocks: blocks,
+                    audience: audience,
+                    author_id: author_id,
+                    delivery_token: delivery_token,
+                    published_at: published_at,
+                    created_at: now,
+                    updated_at: now,
+                },
+                "id",
+            )
+            .await
     }
 
     pub async fn update(id: i64, draft: &Draft) -> laravel::Result<()> {
@@ -173,14 +187,23 @@ impl Communication {
         } = draft.clone();
         let now = crate::support::storage::now_datetime();
 
-        db::query!(
-            "UPDATE communications SET title = {title}, kind = {kind}, status = {status}, \
-             locale = {locale}, editor = {editor}, source = {source}, blocks = {blocks}, \
-             audience = {audience}, author_id = {author_id}, delivery_token = {delivery_token}, \
-             published_at = {published_at}, updated_at = {now} WHERE id = {id}"
-        )
-        .update()
-        .await?;
+        db::table("communications")
+            .filter(col("id").eq(id))
+            .update(values! {
+                title: title,
+                kind: kind,
+                status: status,
+                locale: locale,
+                editor: editor,
+                source: source,
+                blocks: blocks,
+                audience: audience,
+                author_id: author_id,
+                delivery_token: delivery_token,
+                published_at: published_at,
+                updated_at: now,
+            })
+            .await?;
 
         Ok(())
     }
@@ -189,11 +212,10 @@ impl Communication {
     pub async fn withdraw(id: i64) -> laravel::Result<()> {
         let now = crate::support::storage::now_datetime();
         let status = WITHDRAWN;
-        db::query!(
-            "UPDATE communications SET status = {status}, updated_at = {now} WHERE id = {id}"
-        )
-        .update()
-        .await?;
+        db::table("communications")
+            .filter(col("id").eq(id))
+            .update(values! { status: status, updated_at: now })
+            .await?;
 
         Ok(())
     }
@@ -205,13 +227,15 @@ impl Communication {
     pub async fn synchronize(id: i64, delivery_token: &str, payload: &str) -> laravel::Result<()> {
         let now = crate::support::storage::now_datetime();
         let pattern = "%communication_id%";
-        let rows = db::query!("SELECT id, data FROM notifications WHERE data LIKE {pattern}")
-            .select_as::<(String, String)>()
+        let rows: Vec<NotificationPayload> = db::table("notifications")
+            .select(["id", "data"])
+            .filter(col("data").like(pattern))
+            .get()
             .await
             .unwrap_or_default();
 
-        for (notification_id, data) in rows {
-            let Ok(value) = serde_json::from_str::<Value>(&data) else {
+        for row in rows {
+            let Ok(value) = serde_json::from_str::<Value>(&row.data) else {
                 continue;
             };
             let matched = value.get("communication_id").and_then(Value::as_i64) == Some(id)
@@ -220,16 +244,21 @@ impl Communication {
                 continue;
             }
 
-            db::query!(
-                "UPDATE notifications SET data = {payload}, updated_at = {now} \
-                 WHERE id = {notification_id}"
-            )
-            .update()
-            .await?;
+            db::table("notifications")
+                .filter(col("id").eq(row.id.as_str()))
+                .update(values! { data: payload, updated_at: now })
+                .await?;
         }
 
         Ok(())
     }
+}
+
+/// `synchronize` 只需要 `notifications` 的两列。
+#[derive(Debug, db::FromRow)]
+struct NotificationPayload {
+    id: String,
+    data: String,
 }
 
 /// 读 `audience` JSON 里的整数字段。

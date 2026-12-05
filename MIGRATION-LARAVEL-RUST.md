@@ -67,7 +67,7 @@ Go 侧能一次性迁完，是因为 Goravel 的 `http.Context` 只被控制器�
 | 模块 | 文件 | 状态 |
 | --- | --- | --- |
 | 装配 | `src/lib.rs`、`src/config/{mod,database}.rs` | 17 表迁移 + `DB_*` 变量接入；MSSQL 预留 `sqlsrv://` |
-| 模型 | `src/models/{user,player,texture,option}.rs` | `db::FromRow`，逐列对齐 PHP 表 |
+| 模型 | `src/models/*.rs` | 查询构造器（`db::table`）读、`values!` 写，`db::FromRow` 逐列对齐 PHP 表 |
 | 支撑 | `src/support/*` | i18n、locale、options、storage、skin/skin3d、hash、captcha、remember、validation、paths |
 | 端点 | `src/http/handlers/*` | lang、spa（bootstrap + 壳）、assets、auth、texture |
 | 控制台 | `src/console/mod.rs` | `neoskin:install`（幂等写入 40 个默认选项） |

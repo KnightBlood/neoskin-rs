@@ -366,26 +366,15 @@ fn forbidden() -> Response {
 
 /// 按受众挑出接收者 uid（PHP `send()` 里的 `User::all()` 等分支）。
 async fn audience_uids(receiver: &str, uid: i64, email: &str) -> laravel::Result<Vec<i64>> {
-    let rows: Vec<(i64,)> = match receiver {
-        "normal" => {
-            db::query!("SELECT uid FROM users WHERE permission = 0")
-                .select_as()
-                .await?
-        }
-        "uid" => {
-            db::query!("SELECT uid FROM users WHERE uid = {uid}")
-                .select_as()
-                .await?
-        }
-        "email" => {
-            db::query!("SELECT uid FROM users WHERE email = {email}")
-                .select_as()
-                .await?
-        }
-        _ => db::query!("SELECT uid FROM users").select_as().await?,
+    let users = db::table("users");
+    let users = match receiver {
+        "normal" => users.filter(db::col("permission").eq(0)),
+        "uid" => users.filter(db::col("uid").eq(uid)),
+        "email" => users.filter(db::col("email").eq(email)),
+        _ => users,
     };
 
-    Ok(rows.into_iter().map(|row| row.0).collect())
+    users.pluck("uid").await
 }
 
 /// `POST /admin/notifications/send`、`/api/admin/notifications`：发送站内信。
@@ -485,24 +474,25 @@ async fn dispatch_send(request: Request, admin: User) -> laravel::Result<Respons
     let author = admin.uid;
     let rendered = markdown::render(&content);
 
-    db::query!(
-        "INSERT INTO communications \
-         (author_id, delivery_token, title, kind, status, editor, source, audience, published_at, \
-          created_at, updated_at) \
-         VALUES ({author}, {delivery_token}, {title}, 'message', 'published', 'source', {content}, \
-                 {audience}, {now}, {now}, {now})"
-    )
-    .insert()
-    .await?;
-
-    // MySQL 不支持 `RETURNING`，用「作者 + 投递令牌」回查自增 ID。
-    let communication_id = db::query!(
-        "SELECT id FROM communications WHERE author_id = {author} AND delivery_token = {delivery_token} \
-         ORDER BY id DESC LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::Error::msg("communications 插入后查不到自增 ID"))?;
+    let communication_id = db::table("communications")
+        .insert_get_id(
+            db::values! {
+                author_id: author,
+                delivery_token: delivery_token.as_str(),
+                title: title.as_str(),
+                kind: crate::models::communication::MESSAGE,
+                status: crate::models::communication::PUBLISHED,
+                editor: "source",
+                source: content.as_str(),
+                audience: audience.as_str(),
+                published_at: now,
+                created_at: now,
+                updated_at: now,
+            },
+            "id",
+        )
+        .await
+        .map_err(|error| laravel::Error::msg(format!("communications 插入失败：{error}")))?;
 
     let payload = json!({
         "title": title,

@@ -1,7 +1,7 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-12-04。
+> 最后更新：2026-12-05。
 > 目标：Rust 1.99+ / `laravel-rust` 0.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
@@ -451,6 +451,27 @@
   更新包不校验 PHP 专属结构（`artisan`/Twig）；`/setup/finish` 不建表，需先跑 `migrate`；
   `/setup/database` 写入 `.env` 后需重启进程生效。
 - 验证：`cargo test` 74 单元 + 67 集成全绿，`cargo clippy --all-targets` 0 警告。
+
+### 2026-12-05（数据层收口：业务代码零裸 SQL）
+
+- **全部改走查询构造器**：`src/models/*.rs`（11 个文件）与 `src/http/handlers/*`、
+  `src/support/*`、`src/console/*` 里的 `db::query!` 由 85 处降到 2 处（仅剩安装向导的
+  `SELECT 1` 连通性探测，无表可查，保留框架裸查询宏并加注释）。
+- **写法统一**：读用 `db::table(..).select([..]).filter(col(..)..)`，写入用
+  `values!{ .. }`；自增主键改 `insert_get_id(values, "id")`，删掉了原来「插入后按业务键
+  回查 ID」的兜底（跨 SQLite/MySQL/PostgreSQL 由驱动处理）。
+- **保留字问题自然消解**：`public` / `type` / `group` / `key` 这些列名交给构造器按方言加引号，
+  不再需要「只在这些表上特殊处理」的分支。
+- **列自增**改表达式：玩家删除退费由 `score = score + price` 的读写分离改为
+  `values!{ score: db::col("score") + price }`，避免读-改-写竞态。
+- **关联查询**：举报管理端的三个 `LEFT JOIN` 用 `left_join("textures as t", ..)` 表达，
+  查询串抽成 `managed_query()` 供 count/page 复用；别名列用 `col("t.name").alias("texture_name")`。
+- **`#[model]` 宏仍不使用**：`created_at` / `updated_at` 要求 `laravel::time::Timestamp`
+  （项目用 `civil::DateTime`），`public` / `type` 等列名还要逐字段注解，收益低于构造器；
+  原因写进 `src/models/mod.rs` 的模块文档。
+- 验证：`cargo fmt --check` / `cargo clippy --all-targets` 零警告；
+  `cargo test` = 74 lib + 2 db_matrix + 67 http 全绿。文档：README / AGENTS /
+  MIGRATION-LARAVEL-RUST / DB-MATRIX 的「数据层」描述同步更新。
 
 ### 2026-12-04（迁移收尾：合入 main、CI 全绿、文档对齐）
 

@@ -326,26 +326,39 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     // 布尔列必须绑定 bool：PostgreSQL 的 `boolean` 不接受整数表达式。
     let dark_mode = false;
     let verified = false;
-    db::query!(
-        "INSERT INTO users (email, nickname, locale, score, avatar, password, ip, is_dark_mode, \
-         permission, last_sign_at, register_at, verified, verification_token, remember_token) \
-         VALUES ({email}, {display_name}, NULL, {initial_score}, 0, {password_hash}, {ip}, \
-                 {dark_mode}, 0, {last_sign_at}, {now}, {verified}, '', NULL)"
-    )
-    .insert()
-    .await?;
+    db::table("users")
+        .insert(db::values! {
+            email: email.as_str(),
+            nickname: display_name.as_str(),
+            locale: Option::<String>::None,
+            score: initial_score,
+            avatar: 0,
+            password: password_hash.as_str(),
+            ip: ip.as_str(),
+            is_dark_mode: dark_mode,
+            permission: 0,
+            last_sign_at: last_sign_at.as_str(),
+            register_at: now.as_str(),
+            verified: verified,
+            verification_token: "",
+            remember_token: Option::<String>::None,
+        })
+        .await?;
 
     let Some(user) = User::find_by_email(&email).await? else {
         return Err(laravel::Error::msg("注册后无法读取新用户"));
     };
 
     if register_with_player {
-        db::query!(
-            "INSERT INTO players (uid, name, tid_cape, last_modified, tid_skin) \
-             VALUES ({user.uid}, {display_name}, 0, {now}, 0)"
-        )
-        .insert()
-        .await?;
+        db::table("players")
+            .insert(db::values! {
+                uid: user.uid,
+                name: display_name.as_str(),
+                tid_cape: 0,
+                last_modified: now.as_str(),
+                tid_skin: 0,
+            })
+            .await?;
     }
 
     auth::login(session, user.uid)?;
@@ -610,8 +623,9 @@ pub async fn handle_reset(
 
     let hashed = hash::hash_password(&password, None)
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
-    db::query!("UPDATE users SET password = {hashed} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { password: hashed.as_str() })
         .await?;
 
     Ok(api::success(
@@ -672,8 +686,9 @@ pub async fn bind(request: Request) -> laravel::Result<Response> {
     }
 
     let uid = user.uid;
-    db::query!("UPDATE users SET email = {email} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { email: email.as_str() })
         .await?;
 
     Ok(redirect_to("/user"))
@@ -753,8 +768,9 @@ pub async fn handle_verify(
     }
 
     let verified = true;
-    db::query!("UPDATE users SET verified = {verified} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { verified: verified })
         .await?;
 
     Ok(redirect_to("/user"))

@@ -86,15 +86,25 @@ pub async fn list_api(request: Request) -> laravel::Result<Response> {
     Ok(Json(api::paginate(&request, data, total, page, PER_PAGE)).into_response())
 }
 
+/// `delivery_counts` 只需要 `notifications` 的两列。
+#[derive(Debug, db::FromRow)]
+struct DeliveryRow {
+    data: String,
+    read_at: Option<laravel::time::civil::DateTime>,
+}
+
 /// 一次性统计所有通知的投递/已读条数，键是 `communication_id`。
 async fn delivery_counts() -> std::collections::HashMap<i64, (i64, i64)> {
     let mut counts: std::collections::HashMap<i64, (i64, i64)> = std::collections::HashMap::new();
-    let rows = db::query!("SELECT data, read_at FROM notifications")
-        .select_as::<(String, Option<laravel::time::civil::DateTime>)>()
+    let rows: Vec<DeliveryRow> = db::table("notifications")
+        .select(["data", "read_at"])
+        .get()
         .await
         .unwrap_or_default();
 
-    for (data, read_at) in rows {
+    for row in rows {
+        let data = row.data;
+        let read_at = row.read_at;
         let Ok(value) = serde_json::from_str::<Value>(&data) else {
             continue;
         };
@@ -488,29 +498,14 @@ async fn deliver(row: &Communication) -> laravel::Result<()> {
     let email = audience_text(row.audience.as_deref(), "email", "");
 
     // PHP：`all` 只要 permission >= NORMAL（被ban的账号收不到）。
-    let ids: Vec<i64> = match receiver.as_str() {
-        "normal" => {
-            db::query!("SELECT uid FROM users WHERE permission = 0 ORDER BY uid")
-                .select_as::<i64>()
-                .await?
-        }
-        "uid" => {
-            let uid = uid.unwrap_or_default();
-            db::query!("SELECT uid FROM users WHERE uid = {uid} ORDER BY uid")
-                .select_as::<i64>()
-                .await?
-        }
-        "email" => {
-            db::query!("SELECT uid FROM users WHERE email = {email} ORDER BY uid")
-                .select_as::<i64>()
-                .await?
-        }
-        _ => {
-            db::query!("SELECT uid FROM users WHERE permission >= 0 ORDER BY uid")
-                .select_as::<i64>()
-                .await?
-        }
+    let users = db::table("users").order_by(db::col("uid"));
+    let users = match receiver.as_str() {
+        "normal" => users.filter(db::col("permission").eq(0)),
+        "uid" => users.filter(db::col("uid").eq(uid.unwrap_or_default())),
+        "email" => users.filter(db::col("email").eq(email.as_str())),
+        _ => users.filter(db::col("permission").ge(0)),
     };
+    let ids: Vec<i64> = users.pluck("uid").await?;
 
     let data = payload(row);
     let now = storage::now_datetime();

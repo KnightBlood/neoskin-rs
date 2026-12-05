@@ -96,18 +96,12 @@ async fn validate_player_name(
         return Ok(Some(validation::one("name", message)));
     }
 
-    let taken = match except_pid {
-        Some(pid) => {
-            db::query!("SELECT COUNT(*) FROM players WHERE name = {name} AND pid <> {pid}")
-                .scalar::<i64>()
-                .await?
-                .unwrap_or(0)
-        }
-        None => db::query!("SELECT COUNT(*) FROM players WHERE name = {name}")
-            .scalar::<i64>()
-            .await?
-            .unwrap_or(0),
+    let players = db::table("players").filter(db::col("name").eq(name));
+    let players = match except_pid {
+        Some(pid) => players.filter(db::col("pid").ne(pid)),
+        None => players,
     };
+    let taken = players.count().await?;
     if taken > 0 {
         return Ok(Some(api::failure(
             i18n::translate(locale_code, "user.player.add.repeated", None),
@@ -142,17 +136,21 @@ pub async fn create(request: Request, actor: Actor) -> laravel::Result<Response>
     }
 
     let now = storage::now_datetime();
-    db::query!(
-        "INSERT INTO players (uid, name, tid_skin, tid_cape, last_modified) \
-         VALUES ({user.uid}, {name}, 0, 0, {now})"
-    )
-    .insert()
-    .await?;
+    db::table("players")
+        .insert(db::values! {
+            uid: user.uid,
+            name: name.as_str(),
+            tid_skin: 0,
+            tid_cape: 0,
+            last_modified: now,
+        })
+        .await?;
 
     let score = user.score - price;
     let uid = user.uid;
-    db::query!("UPDATE users SET score = {score} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { score: score })
         .await?;
 
     let player = Player::find_by_name(&name).await?.expect("player exists");
@@ -177,15 +175,18 @@ pub async fn destroy(
         Err(response) => return Ok(response),
     };
 
-    db::query!("DELETE FROM players WHERE pid = {player.pid}")
+    db::table("players")
+        .filter(db::col("pid").eq(player.pid))
         .delete()
         .await?;
 
     if options::bool_or("return_score", false).await? {
         let price = options::int_or("score_per_player", 0).await?;
         let uid = actor.uid();
-        db::query!("UPDATE users SET score = score + {price} WHERE uid = {uid}")
-            .update()
+        // 列自增走表达式，避免「读-改-写」的竞态。
+        db::table("users")
+            .filter(db::col("uid").eq(uid))
+            .update(db::values! { score: db::col("score") + price })
             .await?;
     }
 
@@ -218,8 +219,9 @@ pub async fn rename(
 
     let pid = player.pid;
     let now = storage::now_datetime();
-    db::query!("UPDATE players SET name = {new_name}, last_modified = {now} WHERE pid = {pid}")
-        .update()
+    db::table("players")
+        .filter(db::col("pid").eq(pid))
+        .update(db::values! { name: new_name.as_str(), last_modified: now })
         .await?;
 
     let mut params = Map::new();
@@ -270,18 +272,15 @@ pub async fn set_textures(
             ));
         }
 
+        let players = db::table("players").filter(db::col("pid").eq(player.pid));
         match field {
             "skin" => {
-                db::query!("UPDATE players SET tid_skin = {tid} WHERE pid = {player.pid}")
-                    .update()
-                    .await?
+                players.update(db::values! { tid_skin: tid }).await?;
             }
             _ => {
-                db::query!("UPDATE players SET tid_cape = {tid} WHERE pid = {player.pid}")
-                    .update()
-                    .await?
+                players.update(db::values! { tid_cape: tid }).await?;
             }
-        };
+        }
     }
 
     let mut params = Map::new();
@@ -312,13 +311,15 @@ pub async fn clear_textures(
     let types = body.types();
 
     if types.iter().any(|kind| kind == "skin") {
-        db::query!("UPDATE players SET tid_skin = 0 WHERE pid = {player.pid}")
-            .update()
+        db::table("players")
+            .filter(db::col("pid").eq(player.pid))
+            .update(db::values! { tid_skin: 0 })
             .await?;
     }
     if types.iter().any(|kind| kind == "cape") {
-        db::query!("UPDATE players SET tid_cape = 0 WHERE pid = {player.pid}")
-            .update()
+        db::table("players")
+            .filter(db::col("pid").eq(player.pid))
+            .update(db::values! { tid_cape: 0 })
             .await?;
     }
 

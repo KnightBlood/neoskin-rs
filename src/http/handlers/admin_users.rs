@@ -168,8 +168,9 @@ async fn set_email(target: &User, request: &Request) -> laravel::Result<Response
     }
 
     let uid = target.uid;
-    db::query!("UPDATE users SET email = {email} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { email: email.as_str() })
         .await?;
 
     Ok(success(
@@ -183,8 +184,9 @@ async fn toggle_verification(target: &User, request: &Request) -> laravel::Resul
     let locale_code = locale::resolve(request, request.session().ok());
     let verified = !target.verified;
     let uid = target.uid;
-    db::query!("UPDATE users SET verified = {verified} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { verified: verified })
         .await?;
 
     Ok(success(
@@ -207,8 +209,9 @@ async fn set_nickname(target: &User, request: &Request) -> laravel::Result<Respo
     }
 
     let uid = target.uid;
-    db::query!("UPDATE users SET nickname = {nickname} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { nickname: nickname.as_str() })
         .await?;
 
     let mut params = Map::new();
@@ -234,8 +237,9 @@ async fn set_password(target: &User, request: &Request) -> laravel::Result<Respo
 
     let hashed = hash::hash_password(&password, None)?;
     let uid = target.uid;
-    db::query!("UPDATE users SET password = {hashed} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { password: hashed.as_str() })
         .await?;
 
     Ok(success(
@@ -256,8 +260,9 @@ async fn set_score(target: &User, request: &Request) -> laravel::Result<Response
     };
 
     let uid = target.uid;
-    db::query!("UPDATE users SET score = {score} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { score: score })
         .await?;
 
     Ok(success(
@@ -302,8 +307,9 @@ async fn set_permission(
     }
 
     let uid = target.uid;
-    db::query!("UPDATE users SET permission = {permission} WHERE uid = {uid}")
-        .update()
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
+        .update(db::values! { permission: permission })
         .await?;
 
     Ok(success(
@@ -317,7 +323,8 @@ async fn destroy(target: &User, request: &Request) -> laravel::Result<Response> 
     let locale_code = locale::resolve(request, request.session().ok());
     let uid = target.uid;
     // 与 PHP 一致：只删 `users` 行（角色/衣柜留作孤儿，由管理员自行清理）。
-    db::query!("DELETE FROM users WHERE uid = {uid}")
+    db::table("users")
+        .filter(db::col("uid").eq(uid))
         .delete()
         .await?;
 

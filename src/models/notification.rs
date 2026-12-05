@@ -4,7 +4,7 @@
 //! `communication_id` / `delivery_token`。跨三种方言都没有 JSON 提取函数，
 //! 所以过滤与解析都放在 Rust 侧做（见 `http::handlers::notification`）。
 
-use laravel::db;
+use laravel::db::{self, col, values};
 use laravel::time::civil::DateTime;
 
 /// `notifiable_type` 的取值（PHP `App\Models\User`）。
@@ -24,50 +24,53 @@ impl Notification {
     /// 不在这里分页：可见性依赖 `communications` 的当前状态，只有把整份
     /// 列表过滤完才知道真实总数，因此分页在处理器里做。
     pub async fn all_for(uid: i64) -> laravel::Result<Vec<Self>> {
-        let kind = NOTIFIABLE_USER;
-        db::query!(
-            "SELECT id, data, read_at, created_at FROM notifications \
-             WHERE notifiable_type = {kind} AND notifiable_id = {uid} \
-             ORDER BY created_at DESC, id DESC"
-        )
-        .select_as()
-        .await
+        db::table("notifications")
+            .select(["id", "data", "read_at", "created_at"])
+            .filter(col("notifiable_type").eq(NOTIFIABLE_USER) & col("notifiable_id").eq(uid))
+            .order_by(col("created_at").desc())
+            .order_by(col("id").desc())
+            .get()
+            .await
     }
 
     pub async fn find_for(uid: i64, id: &str) -> laravel::Result<Option<Self>> {
-        let kind = NOTIFIABLE_USER;
-        db::query!(
-            "SELECT id, data, read_at, created_at FROM notifications \
-             WHERE notifiable_type = {kind} AND notifiable_id = {uid} AND id = {id} LIMIT 1"
-        )
-        .select_one_as()
-        .await
+        db::table("notifications")
+            .select(["id", "data", "read_at", "created_at"])
+            .filter(
+                col("notifiable_type").eq(NOTIFIABLE_USER)
+                    & col("notifiable_id").eq(uid)
+                    & col("id").eq(id),
+            )
+            .first()
+            .await
     }
 
     pub async fn mark_read(uid: i64, id: &str, now: DateTime) -> laravel::Result<()> {
-        let kind = NOTIFIABLE_USER;
-        db::query!(
-            "UPDATE notifications SET read_at = {now} \
-             WHERE notifiable_type = {kind} AND notifiable_id = {uid} AND id = {id}"
-        )
-        .update()
-        .await?;
+        db::table("notifications")
+            .filter(
+                col("notifiable_type").eq(NOTIFIABLE_USER)
+                    & col("notifiable_id").eq(uid)
+                    & col("id").eq(id),
+            )
+            .update(values! { read_at: now })
+            .await?;
 
         Ok(())
     }
 
     pub async fn insert(uid: i64, id: &str, data: &str, now: DateTime) -> laravel::Result<()> {
-        // 反斜杠在 MySQL 的字符串字面量里是转义符，所以类名一律走绑定参数。
-        let notifiable_type = NOTIFIABLE_USER;
-        let notification_type = "App\\Notifications\\SiteMessage";
-        db::query!(
-            "INSERT INTO notifications \
-             (id, type, notifiable_type, notifiable_id, data, read_at, created_at, updated_at) \
-             VALUES ({id}, {notification_type}, {notifiable_type}, {uid}, {data}, \
-                     NULL, {now}, {now})"
-        )
-        .insert()
-        .await?;
+        db::table("notifications")
+            .insert(values! {
+                id: id,
+                "type": "App\\Notifications\\SiteMessage",
+                notifiable_type: NOTIFIABLE_USER,
+                notifiable_id: uid,
+                data: data,
+                read_at: Option::<DateTime>::None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
 
         Ok(())
     }
@@ -93,12 +96,20 @@ impl Communication {
             return Ok(Vec::new());
         }
 
-        db::query!(
-            "SELECT id, title, kind, status, editor, source, blocks, delivery_token \
-             FROM communications WHERE id IN ({...ids})"
-        )
-        .select_as()
-        .await
+        db::table("communications")
+            .select([
+                "id",
+                "title",
+                "kind",
+                "status",
+                "editor",
+                "source",
+                "blocks",
+                "delivery_token",
+            ])
+            .filter(col("id").is_in(ids))
+            .get()
+            .await
     }
 
     /// PHP `Communications::visible()`：站内信只有在对应通信仍处于

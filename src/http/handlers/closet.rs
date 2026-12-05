@@ -135,12 +135,13 @@ pub async fn add(request: Request) -> laravel::Result<Response> {
         .unwrap_or_else(|| texture.name.clone());
 
     let uid = actor.uid();
-    laravel::db::query!(
-        "INSERT INTO user_closet (user_uid, texture_tid, item_name) \
-         VALUES ({uid}, {tid}, {name})"
-    )
-    .insert()
-    .await?;
+    laravel::db::table("user_closet")
+        .insert(laravel::db::values! {
+            user_uid: uid,
+            texture_tid: tid,
+            item_name: name,
+        })
+        .await?;
 
     Ok(api::success("", None))
 }
@@ -157,7 +158,8 @@ pub async fn remove(Params(tid): Params<String>, request: Request) -> laravel::R
     };
 
     let uid = actor.uid();
-    laravel::db::query!("DELETE FROM user_closet WHERE user_uid = {uid} AND texture_tid = {tid}")
+    laravel::db::table("user_closet")
+        .filter(laravel::db::col("user_uid").eq(uid) & laravel::db::col("texture_tid").eq(tid))
         .delete()
         .await?;
 
@@ -182,12 +184,10 @@ pub async fn rename(Params(tid): Params<String>, request: Request) -> laravel::R
     }
 
     let uid = actor.uid();
-    laravel::db::query!(
-        "UPDATE user_closet SET item_name = {name} \
-         WHERE user_uid = {uid} AND texture_tid = {tid}"
-    )
-    .update()
-    .await?;
+    laravel::db::table("user_closet")
+        .filter(laravel::db::col("user_uid").eq(uid) & laravel::db::col("texture_tid").eq(tid))
+        .update(laravel::db::values! { item_name: name })
+        .await?;
 
     Ok(api::success("", None))
 }

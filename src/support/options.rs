@@ -3,7 +3,7 @@
 //! 数据库尚未写入 `options` 初始数据时，回退到 PHP `config/options.php`
 //! 的默认值，保证安装前的行为一致。
 
-use laravel::db;
+use laravel::db::{self, col, values};
 
 use crate::models::option::OptionItem;
 
@@ -146,14 +146,14 @@ fn parse_leading_int(value: &str) -> i64 {
 
 /// 写入/更新一个选项（PHP `Option::set`）。
 pub async fn set(name: &str, value: &str) -> laravel::Result<()> {
-    let affected =
-        db::query!("UPDATE options SET option_value = {value} WHERE option_name = {name}")
-            .update()
-            .await?;
+    let affected = db::table("options")
+        .filter(col("option_name").eq(name))
+        .update(values! { option_value: value })
+        .await?;
 
     if affected == 0 {
-        db::query!("INSERT INTO options (option_name, option_value) VALUES ({name}, {value})")
-            .insert()
+        db::table("options")
+            .insert(values! { option_name: name, option_value: value })
             .await?;
     }
 
