@@ -87,15 +87,15 @@ pub async fn player_json(Params(player): Params<String>) -> laravel::Result<Resp
 // 原始文件
 // ---------------------------------------------------------------------------
 
-fn texture_file(hash: &str) -> laravel::Result<Response> {
-    if !storage::exists(hash) {
+async fn texture_file(hash: &str) -> laravel::Result<Response> {
+    if !storage::exists(hash).await {
         return Err(laravel::abort(404));
     }
 
-    let data = storage::read(hash)?;
+    let data = storage::read(hash).await?;
     let mut response = png_response(data);
 
-    if let Some(modified) = storage::modified(hash) {
+    if let Some(modified) = storage::modified(hash).await {
         response = response.with_header("last-modified", storage::last_modified(modified));
     }
 
@@ -104,7 +104,7 @@ fn texture_file(hash: &str) -> laravel::Result<Response> {
 
 /// GET `/textures/{hash}` 与 `/csl/textures/{hash}`。
 pub async fn show(Params(hash): Params<String>) -> laravel::Result<Response> {
-    texture_file(&hash)
+    texture_file(&hash).await
 }
 
 /// GET `/raw/{tid}`：仅供下载，受 `allow_downloading_texture` 开关控制。
@@ -121,14 +121,14 @@ pub async fn raw(Params(tid): Params<String>) -> laravel::Result<Response> {
         return Err(laravel::abort(404));
     };
 
-    texture_file(&texture.hash)
+    texture_file(&texture.hash).await
 }
 
 // ---------------------------------------------------------------------------
 // 头像
 // ---------------------------------------------------------------------------
 
-fn avatar_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<Response> {
+async fn avatar_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<Response> {
     let three_d = query::has(request, "3d");
     let size = query::size(request, "size", 100);
 
@@ -139,20 +139,24 @@ fn avatar_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<R
         return Ok("".with_status(422));
     }
 
-    let image = texture
-        .filter(|texture| storage::exists(&texture.hash))
-        .and_then(|texture| storage::read(&texture.hash).ok())
-        .and_then(|data| skin::decode(&data))
-        .map(|skin_image| {
-            // PHP: render2dAvatar / render3dAvatar($file, 25) → Intervention resize($size)
-            if three_d {
-                let rendered = skin3d::render_3d_avatar(&skin_image, 25.0);
-                skin3d::resize_bilinear(&rendered, size, size)
-            } else {
-                skin::resize_square(&skin::head(&skin_image), size)
-            }
-        })
-        .or_else(|| skin::fallback(three_d).map(|fallback| skin::resize_square(&fallback, size)));
+    let image = match texture {
+        Some(texture) if storage::exists(&texture.hash).await => {
+            storage::read(&texture.hash).await.ok()
+        }
+        _ => None,
+    }
+    .as_deref()
+    .and_then(skin::decode)
+    .map(|skin_image| {
+        // PHP: render2dAvatar / render3dAvatar($file, 25) → Intervention resize($size)
+        if three_d {
+            let rendered = skin3d::render_3d_avatar(&skin_image, 25.0);
+            skin3d::resize_bilinear(&rendered, size, size)
+        } else {
+            skin::resize_square(&skin::head(&skin_image), size)
+        }
+    })
+    .or_else(|| skin::fallback(three_d).map(|fallback| skin::resize_square(&fallback, size)));
 
     match image {
         Some(image) => {
@@ -174,7 +178,7 @@ pub async fn avatar_by_texture(
         Err(_) => None,
     };
 
-    avatar_for(&request, texture.as_ref())
+    avatar_for(&request, texture.as_ref()).await
 }
 
 /// GET `/avatar/hash/{hash}`：按纹理 hash。
@@ -184,7 +188,7 @@ pub async fn avatar_by_hash(
 ) -> laravel::Result<Response> {
     let texture = Texture::find_by_hash(&hash).await?;
 
-    avatar_for(&request, texture.as_ref())
+    avatar_for(&request, texture.as_ref()).await
 }
 
 /// GET `/avatar/player/{name}`：按角色名。
@@ -202,7 +206,7 @@ pub async fn avatar_by_player(
         None
     };
 
-    avatar_for(&request, texture.as_ref())
+    avatar_for(&request, texture.as_ref()).await
 }
 
 /// GET `/avatar/user/{uid}`：按用户设置的头像纹理。
@@ -218,22 +222,22 @@ pub async fn avatar_by_user(
         Err(_) => None,
     };
 
-    avatar_for(&request, texture.as_ref())
+    avatar_for(&request, texture.as_ref()).await
 }
 
 // ---------------------------------------------------------------------------
 // 预览
 // ---------------------------------------------------------------------------
 
-fn preview_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<Response> {
+async fn preview_for(request: &Request, texture: Option<&Texture>) -> laravel::Result<Response> {
     let Some(texture) = texture else {
         return Err(laravel::abort(404));
     };
-    if !storage::exists(&texture.hash) {
+    if !storage::exists(&texture.hash).await {
         return Err(laravel::abort(404));
     }
 
-    let data = storage::read(&texture.hash)?;
+    let data = storage::read(&texture.hash).await?;
     let Some(source) = skin::decode(&data) else {
         return Err(laravel::abort(404));
     };
@@ -260,7 +264,7 @@ pub async fn preview(
         Err(_) => None,
     };
 
-    preview_for(&request, texture.as_ref())
+    preview_for(&request, texture.as_ref()).await
 }
 
 /// GET `/preview/hash/{hash}`：按纹理 hash。
@@ -270,5 +274,5 @@ pub async fn preview_by_hash(
 ) -> laravel::Result<Response> {
     let texture = Texture::find_by_hash(&hash).await?;
 
-    preview_for(&request, texture.as_ref())
+    preview_for(&request, texture.as_ref()).await
 }

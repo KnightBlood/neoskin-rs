@@ -2658,7 +2658,6 @@ name = "neoskin_rs"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "bcrypt",
  "hex",
  "hmac",
  "image",

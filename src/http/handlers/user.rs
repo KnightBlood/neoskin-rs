@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::models::texture::Texture;
 use crate::models::user::User;
-use crate::support::{api, hash, i18n, locale, options, storage, validation};
+use crate::support::{api, i18n, locale, options, storage, validation};
 
 /// 当前用户资料（`toUserJSON`）。
 fn user_json(user: &User) -> Value {
@@ -106,15 +106,14 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
                 return Ok(validation::failed(errors));
             }
 
-            if !hash::verify_password(&user.password, &body.current_password) {
+            if !laravel::hash::check(&body.current_password, &user.password).await {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.password.wrong-password", None),
                     1,
                 ));
             }
 
-            let hashed = hash::hash_password(&body.new_password, None)
-                .map_err(|error| laravel::Error::msg(error.to_string()))?;
+            let hashed = laravel::hash::make(&body.new_password).await?.into_string();
             let uid = user.uid;
             db::table("users")
                 .filter(db::col("uid").eq(uid))
@@ -157,7 +156,7 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
                 ));
             }
 
-            if !hash::verify_password(&user.password, &body.password) {
+            if !laravel::hash::check(&body.password, &user.password).await {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.email.wrong-password", None),
                     1,
@@ -185,7 +184,7 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
                     1,
                 ));
             }
-            if !hash::verify_password(&user.password, &body.password) {
+            if !laravel::hash::check(&body.password, &user.password).await {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.delete.wrong-password", None),
                     1,

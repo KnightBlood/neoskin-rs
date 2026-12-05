@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::models::player::Player;
 use crate::models::user::User;
 use crate::support::{
-    api, auth, captcha, hash, locale, login_fails, oauth, options, player_name, remember, signed,
+    api, auth, captcha, locale, login_fails, oauth, options, player_name, remember, signed,
     validation,
 };
 
@@ -86,7 +86,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         .into_response());
     }
 
-    if !hash::verify_password(&user.password, password) {
+    if !laravel::hash::check(password, &user.password).await {
         login_fails::record(&ip);
         return Ok(Json(json!({
             "code": 1,
@@ -314,8 +314,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     }
 
     let initial_score = options::int_or("user_initial_score", 1000).await?;
-    let password_hash = hash::hash_password(password, None)
-        .map_err(|error| laravel::Error::msg(format!("密码哈希失败: {error}")))?;
+    let password_hash = laravel::hash::make(password).await?.into_string();
 
     // 时间列统一用 `YYYY-MM-DD HH:MM:SS`（与 PHP / Go 的写法一致）。
     let now = laravel::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
@@ -621,8 +620,7 @@ pub async fn handle_reset(
         return Ok(validation::one("password", message));
     }
 
-    let hashed = hash::hash_password(&password, None)
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let hashed = laravel::hash::make(&password).await?.into_string();
     db::table("users")
         .filter(db::col("uid").eq(uid))
         .update(db::values! { password: hashed.as_str() })

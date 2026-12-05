@@ -1,12 +1,14 @@
-//! 纹理文件存储（对应 PHP `Storage::disk('textures')`）。
+//! 纹理文件存储与时间辅助。
 //!
-//! 根目录优先级：`TEXTURES_DIR` → `NEOSKIN_STORAGE_ROOT/textures` → `storage/textures`。
-//! 文件名即 SHA-256 十六进制 hash，因此只要校验字符集就能避免路径穿越。
+//! 文件读写全部走框架的 `laravel::storage`（`textures` 盘，见 `configure()` 里
+//! 的注册），这里只保留三件事：根目录/安装锁路径、hash 形态校验（非法即 404）、
+//! 以及 PHP 侧统一的时间与 HTTP 日期格式。
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use laravel::storage::{Disk, NotFound};
 use laravel::time::Dates;
 use laravel::{Error, Result, abort};
 
@@ -21,7 +23,7 @@ pub fn set_root_override(root: impl Into<PathBuf>) {
     let _ = ROOT_OVERRIDE.set(root.into());
 }
 
-/// 纹理目录。
+/// 纹理目录（`configure()` 用它注册框架的 `textures` 盘）。
 pub fn textures_dir() -> PathBuf {
     storage_root().join("textures")
 }
@@ -64,58 +66,70 @@ pub fn is_valid_hash(hash: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-' || byte == b'_')
 }
 
-/// 解析为磁盘路径；非法 hash 视为 404。
-pub fn path(hash: &str) -> Result<PathBuf> {
-    if !is_valid_hash(hash) {
-        return Err(abort(404));
+/// 非法 hash 一律按 404 处理（框架同样拒绝，但这里给出 PHP 侧的响应语义）。
+fn checked(hash: &str) -> Result<()> {
+    if is_valid_hash(hash) {
+        Ok(())
+    } else {
+        Err(abort(404))
+    }
+}
+
+fn disk() -> Result<Disk> {
+    laravel::storage::disk("textures")
+}
+
+pub async fn exists(hash: &str) -> bool {
+    if checked(hash).is_err() {
+        return false;
     }
 
-    Ok(textures_dir().join(hash))
-}
-
-pub fn exists(hash: &str) -> bool {
-    path(hash).map(|path| path.is_file()).unwrap_or(false)
-}
-
-pub fn read(hash: &str) -> Result<Vec<u8>> {
-    let path = path(hash)?;
-    std::fs::read(&path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => abort(404),
-        _ => Error::msg(format!("无法读取纹理 {hash}: {error}")),
-    })
-}
-
-pub fn write(hash: &str, data: &[u8]) -> Result<()> {
-    let path = path(hash)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| Error::msg(format!("无法创建纹理目录: {error}")))?;
+    match disk() {
+        Ok(disk) => disk.exists(hash).await.unwrap_or(false),
+        Err(_) => false,
     }
+}
 
-    std::fs::write(&path, data).map_err(|error| Error::msg(format!("无法写入纹理 {hash}: {error}")))
+pub async fn read(hash: &str) -> Result<Vec<u8>> {
+    checked(hash)?;
+
+    match disk()?.get(hash).await {
+        Ok(bytes) => Ok(bytes.to_vec()),
+        Err(error) if error.is::<NotFound>() => Err(abort(404)),
+        Err(error) => Err(Error::msg(format!("无法读取纹理 {hash}: {error}"))),
+    }
+}
+
+pub async fn write(hash: &str, data: &[u8]) -> Result<()> {
+    checked(hash)?;
+
+    disk()?
+        .put(hash, data)
+        .await
+        .map_err(|error| Error::msg(format!("无法写入纹理 {hash}: {error}")))
 }
 
 /// 删除纹理文件；不存在时视为成功。
-pub fn delete(hash: &str) -> Result<()> {
-    let Ok(path) = path(hash) else {
+pub async fn delete(hash: &str) -> Result<()> {
+    if checked(hash).is_err() {
         return Ok(());
-    };
+    }
 
-    match std::fs::remove_file(&path) {
+    match disk()?.delete(hash).await {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.is::<NotFound>() => Ok(()),
         Err(error) => Err(Error::msg(format!("无法删除纹理 {hash}: {error}"))),
     }
 }
 
-pub fn modified(hash: &str) -> Option<SystemTime> {
-    let path = path(hash).ok()?;
-    std::fs::metadata(path).ok()?.modified().ok()
+pub async fn modified(hash: &str) -> Option<SystemTime> {
+    checked(hash).ok()?;
+    disk().ok()?.last_modified(hash).await.ok()?
 }
 
-pub fn size(hash: &str) -> Option<u64> {
-    let path = path(hash).ok()?;
-    std::fs::metadata(path).ok().map(|meta| meta.len())
+pub async fn size(hash: &str) -> Option<u64> {
+    checked(hash).ok()?;
+    disk().ok()?.size(hash).await.ok()
 }
 
 /// HTTP 的 `Last-Modified`（IMF-fixdate，GMT）。

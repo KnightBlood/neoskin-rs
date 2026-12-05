@@ -168,8 +168,7 @@ pub async fn store_client(request: Request) -> laravel::Result<Response> {
     }
 
     let secret = hash::random_hex(20);
-    let hashed = hash::hash_password(&secret, None)
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let hashed = laravel::hash::make(&secret).await?.into_string();
     let now = storage::now_datetime();
     let id = Client::create(user.uid, &name, &hashed, &redirect, now).await?;
 
@@ -541,7 +540,7 @@ async fn token_from_code(request: &Request, body: &Value) -> laravel::Result<Res
         return Ok(bad_grant("invalid_client"));
     };
     let secret_hash = client.secret.clone().unwrap_or_default();
-    if !hash::verify_password(&secret_hash, &client_secret) {
+    if !laravel::hash::check(&client_secret, &secret_hash).await {
         return Ok(bad_grant("invalid_client"));
     }
     if code.client_id != client_id {
@@ -631,7 +630,7 @@ async fn token_from_client_credentials(
             .with_status(401));
     }
     let secret_hash = client.secret.clone().unwrap_or_default();
-    if !secret_hash.is_empty() && !hash::verify_password(&secret_hash, &client_secret) {
+    if !secret_hash.is_empty() && !laravel::hash::check(&client_secret, &secret_hash).await {
         return Ok(Json(json!({ "error": "invalid_client" }))
             .into_response()
             .with_status(401));
