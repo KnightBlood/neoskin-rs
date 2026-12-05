@@ -86,16 +86,12 @@ async fn owned_player(
     Ok(Ok(player))
 }
 
-/// 角色名校验：规则 + 长度 + 全表唯一（排除自身）。
-async fn validate_player_name(
+/// 角色名全表唯一检查（业务约束：重名返回 `code:1`，不是 422）。
+async fn ensure_name_available(
     locale_code: &str,
     name: &str,
     except_pid: Option<i64>,
 ) -> laravel::Result<Option<Response>> {
-    if let Some(message) = player_name::validate_name(name).await? {
-        return Ok(Some(validation::one("name", message)));
-    }
-
     let players = db::table("players").filter(db::col("name").eq(name));
     let players = match except_pid {
         Some(pid) => players.filter(db::col("pid").ne(pid)),
@@ -116,10 +112,10 @@ async fn validate_player_name(
 pub async fn create(request: Request, actor: Actor) -> laravel::Result<Response> {
     let locale_code = locale::resolve(&request, request.session().ok());
 
-    let body: NewPlayerInput = request.parse()?;
+    let body: NewPlayerInput = request.validate().await?;
     let name = body.name.trim().to_string();
 
-    if let Some(response) = validate_player_name(&locale_code, &name, None).await? {
+    if let Some(response) = ensure_name_available(&locale_code, &name, None).await? {
         return Ok(response);
     }
 
@@ -210,10 +206,11 @@ pub async fn rename(
         Err(response) => return Ok(response),
     };
 
-    let body: RenamePlayerInput = request.parse()?;
+    let body: RenamePlayerInput = request.validate().await?;
     let new_name = body.name.trim().to_string();
 
-    if let Some(response) = validate_player_name(&locale_code, &new_name, Some(player.pid)).await? {
+    if let Some(response) = ensure_name_available(&locale_code, &new_name, Some(player.pid)).await?
+    {
         return Ok(response);
     }
 
@@ -454,10 +451,62 @@ pub struct NewPlayerInput {
     pub name: String,
 }
 
+impl laravel::validation::ValidatesRequest for NewPlayerInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(
+        &self,
+        request: &Request,
+        _rules: laravel::validation::Rules,
+    ) -> laravel::Result<laravel::validation::Rules> {
+        player_name_rules(request, "name").await
+    }
+}
+
 #[laravel::input]
 pub struct RenamePlayerInput {
     #[serde(default)]
     pub name: String,
+}
+
+impl laravel::validation::ValidatesRequest for RenamePlayerInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(
+        &self,
+        request: &Request,
+        _rules: laravel::validation::Rules,
+    ) -> laravel::Result<laravel::validation::Rules> {
+        player_name_rules(request, "name").await
+    }
+}
+
+/// `name`/`player_name` 字段的 PHP 规则：required|Rules\PlayerName|min:..|max:..。
+pub(crate) async fn player_name_rules(
+    request: &Request,
+    field: &str,
+) -> laravel::Result<laravel::validation::Rules> {
+    let vr = validation::Vr::for_request(request);
+    let locale = locale::resolve(request, request.session().ok());
+    let min = player_name::min_length().await? as usize;
+    let max = player_name::max_length().await? as usize;
+
+    Ok(validation::rules().field(
+        field,
+        [
+            vr.required(field),
+            vr.func(move |name| {
+                let locale = locale.clone();
+                Box::pin(async move { player_name::validate_name(&locale, &name).await })
+            }),
+            vr.min_string(field, min),
+            vr.max_string(field, max),
+        ],
+    ))
 }
 
 #[laravel::input]

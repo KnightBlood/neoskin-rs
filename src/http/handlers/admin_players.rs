@@ -8,6 +8,7 @@
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::ValidatesRequest;
 use serde_json::{Map, Value, json};
 
 use crate::http::handlers::player::player_json;
@@ -16,7 +17,7 @@ use crate::models::player::Player;
 use crate::models::texture::Texture;
 use crate::models::user::User;
 use crate::support::api::{api_admin, require_admin};
-use crate::support::{api, i18n, locale, player_name, query, storage, validation};
+use crate::support::{api, i18n, locale, query, storage, validation};
 
 /// 管理端每页条数（PHP `paginate(10)`）。
 const PER_PAGE: i64 = 10;
@@ -46,14 +47,6 @@ fn no_permission(locale_code: &str) -> Response {
 
 fn parse_id(value: &str) -> Option<i64> {
     value.parse::<i64>().ok().filter(|id| *id > 0)
-}
-
-fn text_of(body: &Value, key: &str) -> String {
-    match body.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    }
 }
 
 fn int_of(body: &Value, key: &str) -> Option<i64> {
@@ -131,19 +124,16 @@ async fn target(
 
 async fn rename(player: &Player, request: &Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let name = text_of(&body, "player_name").trim().to_string();
+    // PHP：'player_name' => required|Rules\PlayerName|min:..|max:..，改名成自己
+    // 原来的名字允许，因此 unique 排除自身（此处为业务检查，返回 422）。
+    let body: AdminRenamePlayerInput = request.validate().await?;
+    let name = body
+        .player_name
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
 
-    if name.is_empty() {
-        return Ok(validation::one(
-            "player_name",
-            validation::required(&locale_code, "player_name"),
-        ));
-    }
-    if let Some(message) = player_name::validate_name(&name).await? {
-        return Ok(validation::one("player_name", message));
-    }
-    // `unique:players,name`（改名成自己原来的名字是允许的）。
     if name != player.name && Player::find_by_name(&name).await?.is_some() {
         return Ok(validation::one(
             "player_name",
@@ -166,13 +156,8 @@ async fn rename(player: &Player, request: &Request) -> laravel::Result<Response>
 
 async fn transfer(player: &Player, request: &Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let Some(uid) = int_of(&body, "uid") else {
-        return Ok(validation::one(
-            "uid",
-            validation::required(&locale_code, "uid"),
-        ));
-    };
+    let body: AdminTransferPlayerInput = request.validate().await?;
+    let uid = body.uid.unwrap_or_default();
 
     let Some(owner) = User::find_by_id(uid).await? else {
         return Ok(api::failure(
@@ -201,20 +186,9 @@ async fn transfer(player: &Player, request: &Request) -> laravel::Result<Respons
 
 async fn set_texture(player: &Player, request: &Request) -> laravel::Result<Response> {
     let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let Some(tid) = int_of(&body, "tid") else {
-        return Ok(validation::one(
-            "tid",
-            validation::required(&locale_code, "tid"),
-        ));
-    };
-    let kind = text_of(&body, "type");
-    if !matches!(kind.as_str(), "skin" | "cape") {
-        return Ok(validation::one(
-            "type",
-            validation::message(&locale_code, "in", "type", &[]),
-        ));
-    }
+    let body: AdminSetTextureInput = request.validate().await?;
+    let tid = body.tid.unwrap_or_default();
+    let kind = body.texture_type.unwrap_or_default();
 
     // `tid = 0` 表示清空，不做存在性检查。
     if tid != 0 && Texture::find_by_id(tid).await?.is_none() {
@@ -500,5 +474,78 @@ pub async fn closet_remove_api(
     match closet_user(&request, parse_id(&id), Some(&SCOPES_CLOSET_WRITE)).await? {
         Ok((_admin, target)) => closet_remove(&target, &request).await,
         Err(response) => Ok(response),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 输入结构体与框架校验规则
+// ---------------------------------------------------------------------------
+
+/// 管理端改名请求体（`POST /admin/players/{player}/rename`）。
+#[laravel::input]
+pub struct AdminRenamePlayerInput {
+    #[serde(default)]
+    pub player_name: Option<String>,
+}
+
+impl ValidatesRequest for AdminRenamePlayerInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(
+        &self,
+        request: &Request,
+        _rules: laravel::validation::Rules,
+    ) -> laravel::Result<laravel::validation::Rules> {
+        crate::http::handlers::player::player_name_rules(request, "player_name").await
+    }
+}
+
+/// 管理端转移角色请求体（`POST /admin/players/{player}/transfer`）。
+#[laravel::input]
+pub struct AdminTransferPlayerInput {
+    #[serde(default)]
+    pub uid: Option<i64>,
+}
+
+impl ValidatesRequest for AdminTransferPlayerInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(
+        &self,
+        request: &Request,
+        _rules: laravel::validation::Rules,
+    ) -> laravel::Result<laravel::validation::Rules> {
+        let vr = validation::Vr::for_request(request);
+        Ok(validation::rules().field("uid", [vr.required("uid")]))
+    }
+}
+
+/// 管理端设置材质请求体（`POST /admin/players/{player}/setTexture`）。
+#[laravel::input]
+pub struct AdminSetTextureInput {
+    #[serde(default)]
+    pub tid: Option<i64>,
+    #[serde(default, rename = "type")]
+    pub texture_type: Option<String>,
+}
+
+impl ValidatesRequest for AdminSetTextureInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(
+        &self,
+        request: &Request,
+        _rules: laravel::validation::Rules,
+    ) -> laravel::Result<laravel::validation::Rules> {
+        let vr = validation::Vr::for_request(request);
+        Ok(validation::rules()
+            .field("tid", [vr.required("tid")])
+            .field("type", [vr.in_list("type", &["skin", "cape"])]))
     }
 }
