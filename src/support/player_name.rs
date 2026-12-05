@@ -1,18 +1,17 @@
-//! 角色名校验（对应 PHP `Player::validateName` 与 `player_name_rule` 选项）。
+//! 角色名校验（对应 PHP `Rules\PlayerName` 与 `player_name_rule` 选项）。
 
-use crate::support::options;
+use crate::support::{i18n, options};
 
 /// PHP `/pattern/flags` 形式的正则是否匹配（供材质名等共用）。
 pub fn php_pattern_matches(pattern: &str, value: &str) -> bool {
     custom_pattern_matches(pattern, value)
 }
 
-/// 校验角色名；通过时返回 `None`，失败时返回可直接展示的消息。
-pub async fn validate_name(name: &str) -> laravel::Result<Option<String>> {
-    if name.is_empty() {
-        return Ok(Some("角色名 不能为空。".to_string()));
-    }
-
+/// `Rules\PlayerName` 的规则判定：按 `player_name_rule` 选项选择
+/// official / cjk / utf8 / custom 正则；通过返回 `None`，失败返回可直接展示的
+/// 消息（`user.player.player-name-rule.<rule>`）。required 与 min/max 长度由
+/// 框架校验规则负责，这里不再检查。
+pub async fn validate_name(locale: &str, name: &str) -> laravel::Result<Option<String>> {
     let rule = options::value("player_name_rule").await?;
     let rule = if rule.is_empty() {
         "official".to_string()
@@ -39,28 +38,25 @@ pub async fn validate_name(name: &str) -> laravel::Result<Option<String>> {
     };
 
     if !allowed {
-        let message = match rule.as_str() {
-            "cjk" => "角色名可使用拉丁字母、数字、下划线以及汉字（中日韩统一表意文字）。",
-            "utf8" => "角色名必须是 UTF-8 字符串。",
-            "custom" => "本站使用了自定义的角色名规则，详情请咨询站点管理员。",
-            _ => "角色名只能包含拉丁字母、数字以及下划线。",
-        };
-
-        return Ok(Some(message.to_string()));
-    }
-
-    let length = name.chars().count() as i64;
-    let min = options::int_or("player_name_length_min", 3).await?;
-    let max = options::int_or("player_name_length_max", 16).await?;
-
-    if length < min {
-        return Ok(Some(format!("角色名 至少为 {min} 个字符。")));
-    }
-    if length > max {
-        return Ok(Some(format!("角色名 不能大于 {max} 个字符。")));
+        let message = i18n::translate(
+            locale,
+            &format!("user.player.player-name-rule.{rule}"),
+            None,
+        );
+        return Ok(Some(message));
     }
 
     Ok(None)
+}
+
+/// `player_name_length_min` 选项（默认 3，与 PHP 一致）。
+pub async fn min_length() -> laravel::Result<i64> {
+    options::int_or("player_name_length_min", 3).await
+}
+
+/// `player_name_length_max` 选项（默认 16，与 PHP 一致）。
+pub async fn max_length() -> laravel::Result<i64> {
+    options::int_or("player_name_length_max", 16).await
 }
 
 /// 把 PHP 的 `/pattern/flags` 转成 Rust `regex` 并匹配。

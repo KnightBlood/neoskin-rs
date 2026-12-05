@@ -4,6 +4,7 @@
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::{Rules, ValidatesRequest};
 use serde_json::{Map, Value, json};
 
 use crate::models::player::Player;
@@ -17,11 +18,17 @@ fn current_locale(request: &Request) -> String {
     locale::resolve(request, request.session().ok())
 }
 
+/// 按当前请求构建 `Vr` 规则工厂。
+fn vr(request: &Request) -> validation::Vr {
+    validation::Vr::for_request(request)
+}
+
 /// `POST /auth/login`
 pub async fn login(request: Request) -> laravel::Result<Response> {
     let locale_code = current_locale(&request);
     let session = request.session()?;
-    let body: LoginInput = request.parse()?;
+    // PHP：'identification' => required，'password' => required|min:6|max:32。
+    let body: LoginInput = request.validate().await?;
 
     let identification = body
         .identification
@@ -29,22 +36,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         .unwrap_or_default()
         .trim()
         .to_string();
-    let password = body.password.as_deref().unwrap_or_default();
-
-    // PHP 端用 `Validator::make` 一次收齐两个字段的错误，这里保持一致。
-    let mut errors = Map::new();
-    if identification.is_empty() {
-        errors.insert(
-            "identification".to_string(),
-            json!([validation::required(&locale_code, "identification")]),
-        );
-    }
-    if let Some(message) = validation::password_message(&locale_code, "password", password, 6, 32) {
-        errors.insert("password".to_string(), json!([message]));
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
+    let password = body.password.as_deref().unwrap_or_default().to_string();
 
     let ip = request.ip().to_string();
 
@@ -86,7 +78,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         .into_response());
     }
 
-    if !laravel::hash::check(password, &user.password).await {
+    if !laravel::hash::check(&password, &user.password).await {
         login_fails::record(&ip);
         return Ok(Json(json!({
             "code": 1,
@@ -207,46 +199,18 @@ pub async fn captcha_image(request: Request) -> laravel::Result<Response> {
 pub async fn register(request: Request) -> laravel::Result<Response> {
     let locale_code = current_locale(&request);
     let session = request.session()?;
-    let body: RegisterInput = request.parse()?;
+    // PHP：'email' => required|email|unique:users，'password' => required|min:8|max:32，
+    //      'captcha' => required|Rules\Captcha，player_name/nickname 视配置二选一。
+    let body: RegisterInput = request.validate().await?;
 
     let register_with_player = options::bool_or("register_with_player_name", true).await?;
-    let min = options::int_or("player_name_length_min", 3).await?;
-    let max = options::int_or("player_name_length_max", 16).await?;
 
     let email = body.email.as_deref().unwrap_or_default().trim().to_string();
-    let password = body.password.as_deref().unwrap_or_default();
-    if email.is_empty() {
-        return Ok(validation::one(
-            "email",
-            validation::required(&locale_code, "email"),
-        ));
-    }
-    if !is_email(&email) {
-        return Ok(validation::one(
-            "email",
-            validation::email(&locale_code, "email"),
-        ));
-    }
-    if User::find_by_email(&email).await?.is_some() {
-        return Ok(validation::one(
-            "email",
-            validation::unique(&locale_code, "email"),
-        ));
-    }
+    let password = body.password.as_deref().unwrap_or_default().to_string();
 
-    if let Some(message) = validation::password_message(&locale_code, "password", password, 8, 32) {
-        return Ok(validation::one("password", message));
-    }
-
-    if body.captcha.trim().is_empty() {
-        return Ok(validation::one(
-            "captcha",
-            validation::required(&locale_code, "captcha"),
-        ));
-    }
     let secret = options::get("recaptcha_secretkey").await?;
     let recaptcha = captcha::is_recaptcha_enabled(secret.as_deref());
-    if !captcha::verify(session, &body.captcha).await {
+    if !captcha::verify(session, body.captcha.trim()).await {
         return Ok(validation::one(
             "captcha",
             validation::captcha(&locale_code, recaptcha),
@@ -268,37 +232,11 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     };
 
     if register_with_player {
-        if let Some(message) = player_name::validate_name(&display_name).await? {
+        if let Some(message) = player_name::validate_name(&locale_code, &display_name).await? {
             return Ok(validation::one("player_name", message));
-        }
-        let length = display_name.chars().count() as i64;
-        if length < min {
-            return Ok(validation::one(
-                "player_name",
-                format!("角色名 至少为 {min} 个字符。"),
-            ));
-        }
-        if length > max {
-            return Ok(validation::one(
-                "player_name",
-                format!("角色名 不能大于 {max} 个字符。"),
-            ));
         }
         if Player::find_by_name(&display_name).await?.is_some() {
             return Ok(Json(json!({ "code": 1, "message": "该角色名已被占用" })).into_response());
-        }
-    } else {
-        if display_name.is_empty() {
-            return Ok(validation::one(
-                "nickname",
-                validation::required(&locale_code, "nickname"),
-            ));
-        }
-        if display_name.chars().count() > 255 {
-            return Ok(validation::one(
-                "nickname",
-                validation::max_string(&locale_code, "nickname", 255),
-            ));
         }
     }
 
@@ -314,7 +252,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     }
 
     let initial_score = options::int_or("user_initial_score", 1000).await?;
-    let password_hash = laravel::hash::make(password).await?.into_string();
+    let password_hash = laravel::hash::make(&password).await?.into_string();
 
     // 时间列统一用 `YYYY-MM-DD HH:MM:SS`（与 PHP / Go 的写法一致）。
     let now = laravel::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
@@ -365,13 +303,6 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     Ok(Json(json!({ "code": 0, "message": "注册成功，正在跳转..." })).into_response())
 }
 
-fn is_email(value: &str) -> bool {
-    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    PATTERN
-        .get_or_init(|| regex::Regex::new(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").expect("email regex"))
-        .is_match(value)
-}
-
 /// 登录请求体。
 #[laravel::input]
 pub struct LoginInput {
@@ -383,6 +314,26 @@ pub struct LoginInput {
     pub captcha: Option<String>,
     #[serde(default, alias = "remember")]
     pub keep: bool,
+}
+
+impl ValidatesRequest for LoginInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        Ok(validation::rules()
+            .field("identification", [vr.required("identification")])
+            .field(
+                "password",
+                [
+                    vr.required("password"),
+                    vr.min_string("password", 6),
+                    vr.max_string("password", 32),
+                ],
+            ))
+    }
 }
 
 /// 注册请求体。
@@ -398,6 +349,150 @@ pub struct RegisterInput {
     pub player_name: Option<String>,
     #[serde(default)]
     pub nickname: Option<String>,
+}
+
+impl ValidatesRequest for RegisterInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        let mut rules = validation::rules()
+            .field(
+                "email",
+                [
+                    vr.required("email"),
+                    vr.email("email"),
+                    vr.unique("email", "users", "email"),
+                ],
+            )
+            .field(
+                "password",
+                [
+                    vr.required("password"),
+                    vr.min_string("password", 8),
+                    vr.max_string("password", 32),
+                ],
+            )
+            .field("captcha", [vr.required("captcha")]);
+
+        // PHP：'player_name' => required|Rules\PlayerName|min:..|max:.. 或
+        //       'nickname' => required|max:255，按 register_with_player_name 二选一。
+        let locale = current_locale(request);
+        if options::bool_or("register_with_player_name", true).await? {
+            let min = options::int_or("player_name_length_min", 3).await? as usize;
+            let max = options::int_or("player_name_length_max", 16).await? as usize;
+            rules = rules.field(
+                "player_name",
+                [
+                    vr.required("player_name"),
+                    vr.func(move |name| {
+                        let locale = locale.clone();
+                        Box::pin(async move { player_name::validate_name(&locale, &name).await })
+                    }),
+                    vr.min_string("player_name", min),
+                    vr.max_string("player_name", max),
+                ],
+            );
+        } else {
+            rules = rules.field(
+                "nickname",
+                [vr.required("nickname"), vr.max_string("nickname", 255)],
+            );
+        }
+
+        Ok(rules)
+    }
+}
+
+/// 找回密码请求体（`POST /auth/forgot`）。
+#[laravel::input]
+pub struct ForgotInput {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub captcha: Option<String>,
+}
+
+impl ValidatesRequest for ForgotInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        Ok(validation::rules().field("email", [vr.required("email"), vr.email("email")]))
+    }
+}
+
+/// 重置密码请求体（`POST /auth/reset/{uid}`）。
+#[laravel::input]
+pub struct ResetInput {
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+impl ValidatesRequest for ResetInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        Ok(validation::rules().field(
+            "password",
+            [
+                vr.required("password"),
+                vr.min_string("password", 8),
+                vr.max_string("password", 32),
+            ],
+        ))
+    }
+}
+
+/// 补填邮箱请求体（`POST /auth/bind`）。
+#[laravel::input]
+pub struct BindInput {
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+impl ValidatesRequest for BindInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        Ok(validation::rules().field(
+            "email",
+            [
+                vr.required("email"),
+                vr.email("email"),
+                vr.unique("email", "users", "email"),
+            ],
+        ))
+    }
+}
+
+/// 邮箱验证请求体（`POST /auth/verify/{user}`）：只要求 required|email，
+/// 不查 unique——邮箱本来就属于当前账号。
+#[laravel::input]
+pub struct VerifyEmailInput {
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+impl ValidatesRequest for VerifyEmailInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+        Ok(validation::rules().field("email", [vr.required("email"), vr.email("email")]))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -472,41 +567,20 @@ pub async fn forgot_page(request: Request) -> laravel::Result<Response> {
 pub async fn handle_forgot(request: Request) -> laravel::Result<Response> {
     let locale_code = current_locale(&request);
     let session = request.session()?;
-    let body: Value = request.parse()?;
-    let text = |key: &str| {
-        body.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
-    let email = text("email");
-    let captcha_input = text("captcha");
+    // PHP：'email' => required|email，'captcha' => required|Rules\Captcha。
+    let body: ForgotInput = request.validate().await?;
+    let email = body.email.as_deref().unwrap_or_default().trim().to_string();
+    let captcha_input = body.captcha.as_deref().unwrap_or_default();
 
-    let mut errors = Map::new();
-    if email.is_empty() {
-        errors.insert(
-            "email".to_string(),
-            json!([validation::required(&locale_code, "email")]),
-        );
-    } else if !is_email(&email) {
-        errors.insert(
-            "email".to_string(),
-            json!([validation::email(&locale_code, "email")]),
-        );
-    }
-    if !captcha::verify(session, &captcha_input).await {
+    if !captcha::verify(session, captcha_input).await {
         let secret = options::get("recaptcha_secretkey").await?;
-        errors.insert(
-            "captcha".to_string(),
-            json!([validation::captcha(
+        return Ok(validation::one(
+            "captcha",
+            validation::captcha(
                 &locale_code,
-                captcha::is_recaptcha_enabled(secret.as_deref())
-            )]),
-        );
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
+                captcha::is_recaptcha_enabled(secret.as_deref()),
+            ),
+        ));
     }
 
     if !mail_available().await? {
@@ -609,16 +683,9 @@ pub async fn handle_reset(
             .with_status(404));
     }
 
-    let body: Value = request.parse()?;
-    let password = body
-        .get("password")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if let Some(message) = validation::password_message(&locale_code, "password", &password, 8, 32)
-    {
-        return Ok(validation::one("password", message));
-    }
+    // PHP：'password' => required|min:8|max:32。
+    let body: ResetInput = request.validate().await?;
+    let password = body.password.as_deref().unwrap_or_default().to_string();
 
     let hashed = laravel::hash::make(&password).await?.into_string();
     db::table("users")
@@ -646,7 +713,6 @@ pub async fn bind_page(request: Request) -> laravel::Result<Response> {
 
 /// `POST /auth/bind`：补填邮箱（PHP `fillEmail`）。
 pub async fn bind(request: Request) -> laravel::Result<Response> {
-    let locale_code = current_locale(&request);
     let Some(user) = crate::support::auth::current_user(&request).await? else {
         return Ok(api::unauthenticated());
     };
@@ -654,34 +720,9 @@ pub async fn bind(request: Request) -> laravel::Result<Response> {
         return Ok(redirect_to("/user"));
     }
 
-    let body: Value = request.parse()?;
-    let email = body
-        .get("email")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    let mut errors = Map::new();
-    if email.is_empty() {
-        errors.insert(
-            "email".to_string(),
-            json!([validation::required(&locale_code, "email")]),
-        );
-    } else if !is_email(&email) {
-        errors.insert(
-            "email".to_string(),
-            json!([validation::email(&locale_code, "email")]),
-        );
-    } else if User::find_by_email(&email).await?.is_some() {
-        errors.insert(
-            "email".to_string(),
-            json!([validation::unique(&locale_code, "email")]),
-        );
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
+    // PHP：'email' => required|email|unique:users。
+    let body: BindInput = request.validate().await?;
+    let email = body.email.as_deref().unwrap_or_default().trim().to_string();
 
     let uid = user.uid;
     db::table("users")
@@ -732,25 +773,9 @@ pub async fn handle_verify(
             .with_status(404));
     };
 
-    let body: Value = request.parse()?;
-    let email = body
-        .get("email")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if email.is_empty() {
-        return Ok(validation::one(
-            "email",
-            validation::required(&locale_code, "email"),
-        ));
-    }
-    if !is_email(&email) {
-        return Ok(validation::one(
-            "email",
-            validation::email(&locale_code, "email"),
-        ));
-    }
+    // PHP：'email' => required|email（此处邮箱必须与账号一致，unique 不适用）。
+    let body: VerifyEmailInput = request.validate().await?;
+    let email = body.email.as_deref().unwrap_or_default().trim().to_string();
     if !user.email.eq_ignore_ascii_case(&email) {
         let mut errors = Map::new();
         errors.insert(
