@@ -32,11 +32,21 @@ pub fn configure() -> ApplicationBuilder {
         // 签名（记住我 cookie、签名 URL）需要原始 APP_KEY；框架只把它读进
         // 自己的 Env，这里在装配阶段取一次交给 `support::remember`。
         // 同时把 `APP_ENV` / `APP_DEBUG` / 数据库连接留给 `/admin/status`。
-        .with_config(|config, _| {
+        .with_config(|config, env| {
             if let Some(key) = config.app.key.clone() {
                 crate::support::remember::set_app_key(key);
             }
             crate::support::app::set_from_config(config);
+
+            // 邮件：SMTP transport 由 support::mail 提供（lettre），MAIL_* 从
+            // 框架 Env 捕获；MAIL_MAILER 未设置时默认 smtp。
+            crate::support::mail::capture_env(env);
+            config
+                .mail
+                .add_mailer("smtp", laravel::config::mail::MailerConfig::custom("smtp"));
+            config.mail.default = env
+                .get::<String>("MAIL_MAILER")
+                .unwrap_or_else(|| "smtp".into());
 
             // 纹理盘：对应 PHP 的 `Storage::disk('textures')`。根目录取自
             // `TEXTURES_DIR` / `NEOSKIN_STORAGE_ROOT`，测试装配会先覆盖成
@@ -47,6 +57,12 @@ pub fn configure() -> ApplicationBuilder {
                     crate::support::storage::textures_dir(),
                 ),
             );
+        })
+        // SMTP transport 工厂：名为 "smtp" 的 mailer 首次发信时构建。
+        .with_services(|registrar| {
+            registrar.mail().extend("smtp", |_, _| async {
+                Ok(crate::support::mail::SmtpTransport)
+            });
         })
         .with_routing(|routing, _| {
             routing.web(routes::web).health("/__neoskin/health");

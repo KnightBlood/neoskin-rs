@@ -1,89 +1,145 @@
-//! 邮件发送（PHP `Mail::to()->send()` 的最小等价物）。
+//! SMTP 邮件 transport（对接框架 `laravel::mail`）。
 //!
-//! 配置沿用 Laravel 的环境变量：`MAIL_HOST` / `MAIL_PORT` / `MAIL_USERNAME` /
-//! `MAIL_PASSWORD` / `MAIL_ENCRYPTION` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME`。
-//! 未配置 `MAIL_HOST` 时返回错误（与 Go 的降级行为一致），调用方据此返回
-//! `auth.forgot.failed` 之类的提示。
+//! 发送走框架的 `mail::to(...).send(Message)` 门面；这里只提供驱动名
+//! `"smtp"` 的 [`Transport`] 实现：把框架渲染好的 `Email` 按 MAIL_* 配置
+//! 用 lettre 投递。未配置 `MAIL_HOST` 时返回明确错误（与旧实现一致），
+//! 调用方据此返回 `auth.forgot.failed` 之类的提示。
+//!
+//! MAIL_* 配置在装配阶段从框架 `Env` 捕获（覆盖 .env 与进程环境），测试
+//! 没有装配阶段时回退读进程环境变量。与旧实现一致：正文按 text/html 发送。
 
+use std::sync::OnceLock;
+
+use laravel::mail::{Email, SentMessage, Transport};
 use lettre::message::{Mailbox, header::ContentType};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-fn env_or(key: &str, fallback: &str) -> String {
-    std::env::var(key)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| fallback.to_string())
+/// SMTP 投递配置。
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub encryption: String,
 }
 
-/// 是否配置了 SMTP（PHP 用 `config('mail.default')` 判断）。
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+/// 装配阶段捕获 MAIL_* 配置（框架 `Env` 已合并 .env 与进程环境）。
+pub fn capture_env(env: &laravel::config::Env) {
+    let _ = SETTINGS.set(Settings {
+        host: env
+            .get::<String>("MAIL_HOST")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        port: env.get::<u16>("MAIL_PORT").unwrap_or(587),
+        username: env
+            .get::<String>("MAIL_USERNAME")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        password: env
+            .get::<String>("MAIL_PASSWORD")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        encryption: env
+            .get::<String>("MAIL_ENCRYPTION")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase(),
+    });
+}
+
+fn settings() -> Settings {
+    SETTINGS.get().cloned().unwrap_or(Settings {
+        host: std::env::var("MAIL_HOST")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        port: std::env::var("MAIL_PORT")
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(587),
+        username: std::env::var("MAIL_USERNAME").unwrap_or_default(),
+        password: std::env::var("MAIL_PASSWORD").unwrap_or_default(),
+        encryption: std::env::var("MAIL_ENCRYPTION")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase(),
+    })
+}
+
+/// 是否配置了 SMTP（PHP `config('mail.default')` 的判断）。
 pub fn configured() -> bool {
-    !std::env::var("MAIL_HOST")
-        .map(|value| value.trim().is_empty())
-        .unwrap_or(true)
+    !settings().host.is_empty()
 }
 
-/// 发送一封 HTML 邮件。
-pub async fn send(to: &str, subject: &str, html: &str) -> Result<(), String> {
-    if !configured() {
-        return Err("mail transport is not configured".to_string());
+/// 驱动名 `"smtp"` 的框架邮件 transport。
+pub struct SmtpTransport;
+
+fn custom(message: impl std::fmt::Display) -> laravel::Error {
+    laravel::Error::msg(message.to_string())
+}
+
+impl Transport for SmtpTransport {
+    async fn send(&self, email: &Email) -> laravel::Result<SentMessage> {
+        let settings = settings();
+        if settings.host.is_empty() {
+            return Err(custom("mail transport is not configured"));
+        }
+
+        let from: Mailbox = Mailbox::new(
+            email.from().name().map(str::to_string),
+            email.from().email().parse().map_err(custom)?,
+        );
+        let mut builder = Message::builder().from(from);
+        for address in email.to().iter().chain(email.cc()).chain(email.bcc()) {
+            let mailbox: Mailbox = address.email().parse().map_err(custom)?;
+            builder = builder.to(mailbox);
+        }
+        let message = builder
+            .subject(email.subject())
+            .header(ContentType::TEXT_HTML)
+            .body(email.html().unwrap_or_default().to_string())
+            .map_err(custom)?;
+
+        // 465 走隐式 TLS，其余走 STARTTLS（交由 lettre 的 TLS 层自动升级）。
+        let implicit_tls =
+            settings.encryption == "ssl" || settings.encryption == "tls" || settings.port == 465;
+        let mut builder = if implicit_tls {
+            AsyncSmtpTransport::<Tokio1Executor>::relay(&settings.host).map_err(custom)?
+        } else {
+            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&settings.host).map_err(custom)?
+        };
+        builder = builder.port(settings.port);
+        if !settings.username.is_empty() {
+            builder = builder.credentials(Credentials::new(
+                settings.username.clone(),
+                settings.password.clone(),
+            ));
+        }
+
+        let mailer = builder.build();
+        mailer.send(message).await.map_err(custom)?;
+
+        Ok(SentMessage::default())
     }
-
-    let host = env_or("MAIL_HOST", "");
-    let port: u16 = env_or("MAIL_PORT", "587").parse().unwrap_or(587);
-    let username = std::env::var("MAIL_USERNAME").unwrap_or_default();
-    let password = std::env::var("MAIL_PASSWORD").unwrap_or_default();
-    let from_address = env_or("MAIL_FROM_ADDRESS", "hello@example.com");
-    let from_name = env_or("MAIL_FROM_NAME", "NeoSkin");
-    let encryption = env_or("MAIL_ENCRYPTION", "").to_ascii_lowercase();
-
-    let from: Mailbox = format!("{from_name} <{from_address}>")
-        .parse()
-        .map_err(|error: lettre::address::AddressError| error.to_string())?;
-    let recipient: Mailbox = to
-        .parse()
-        .map_err(|error: lettre::address::AddressError| error.to_string())?;
-
-    let message = Message::builder()
-        .from(from)
-        .to(recipient)
-        .subject(subject)
-        .header(ContentType::TEXT_HTML)
-        .body(html.to_string())
-        .map_err(|error| error.to_string())?;
-
-    // 465 走隐式 TLS，其余走 STARTTLS（交由 lettre 的 TLS 层自动升级）。
-    let implicit_tls = encryption == "ssl" || encryption == "tls" || port == 465;
-    let mut builder = if implicit_tls {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&host).map_err(|error| error.to_string())?
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)
-            .map_err(|error| error.to_string())?
-    };
-    builder = builder.port(port);
-    if !username.is_empty() {
-        builder = builder.credentials(Credentials::new(username, password));
-    }
-
-    let mailer = builder.build();
-    mailer
-        .send(message)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::configured;
+    use super::{configured, settings};
 
     #[test]
     fn reports_unconfigured_transport() {
         // 测试环境没有 MAIL_HOST，`configured()` 必须是 false。
         if std::env::var("MAIL_HOST").is_err() {
             assert!(!configured());
+            assert!(settings().host.is_empty());
         }
     }
 }

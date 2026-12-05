@@ -615,9 +615,16 @@ pub async fn handle_forgot(request: Request) -> laravel::Result<Response> {
     );
     let subject = format!("重置您在 {site_name} 上的账户密码");
 
-    if let Err(error) = crate::support::mail::send(&email, &subject, &html).await {
+    if let Err(error) = laravel::mail::to(email.clone())
+        .send(
+            laravel::mail::Message::new()
+                .subject(subject.clone())
+                .html(html.clone()),
+        )
+        .await
+    {
         let mut params = Map::new();
-        params.insert("msg".into(), json!(error));
+        params.insert("msg".into(), json!(error.to_string()));
         return Ok(api::failure(
             crate::support::i18n::translate(&locale_code, "auth.forgot.failed", Some(&params)),
             2,
@@ -851,9 +858,16 @@ pub async fn send_verification_email(request: Request) -> laravel::Result<Respon
     );
     let subject = format!("验证您在 {site_name} 的邮箱");
 
-    if let Err(error) = crate::support::mail::send(&user.email, &subject, &html).await {
+    if let Err(error) = laravel::mail::to(user.email.clone())
+        .send(
+            laravel::mail::Message::new()
+                .subject(subject.clone())
+                .html(html.clone()),
+        )
+        .await
+    {
         let mut params = Map::new();
-        params.insert("msg".into(), json!(error));
+        params.insert("msg".into(), json!(error.to_string()));
         return Ok(api::failure(
             crate::support::i18n::translate(
                 &locale_code,
