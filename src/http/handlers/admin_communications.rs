@@ -14,6 +14,9 @@
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::{
+    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
+};
 use serde_json::{Map, Value, json};
 
 use crate::models::communication::{
@@ -22,7 +25,7 @@ use crate::models::communication::{
 };
 use crate::models::user::User;
 use crate::support::api::require_admin;
-use crate::support::{api, communication, hash, locale, query, storage, validation};
+use crate::support::{api, communication, hash, query, storage, validation};
 
 /// 列表每页条数（PHP `paginate(15)`）。
 const PER_PAGE: i64 = 15;
@@ -43,15 +46,6 @@ fn text_of(body: &Value, key: &str) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
-    }
-}
-
-fn int_of(body: &Value, key: &str) -> Option<i64> {
-    match body.get(key) {
-        Some(Value::Number(number)) => number.as_i64(),
-        Some(Value::String(text)) => text.trim().parse::<i64>().ok(),
-        Some(Value::Bool(flag)) => Some(i64::from(*flag)),
-        _ => None,
     }
 }
 
@@ -162,95 +156,334 @@ pub async fn editor_api(Params(id): Params<String>, request: Request) -> laravel
     .into_response())
 }
 
-/// 校验 `blocks` 数组（PHP `blocks|max:80` + 每块的规则）。
-fn validate_blocks(
-    value: &Value,
-    locale_code: &str,
-    errors: &mut Map<String, Value>,
-) -> Option<String> {
+/// 校验块列表（PHP `blocks.*` 一族规则），返回第一条错误消息。
+fn check_blocks(value: &Value, locale_code: &str) -> Option<String> {
     let items = value.as_array()?;
     if items.len() > communication::MAX_BLOCKS {
-        errors.insert(
-            "blocks".into(),
-            json!([validation::message(
-                locale_code,
-                "max.array",
-                "blocks",
-                &[("max", "80")]
-            )]),
-        );
-
-        return None;
+        return Some(validation::message(
+            locale_code,
+            "max.array",
+            "blocks",
+            &[("max", "80")],
+        ));
     }
 
-    for (index, block) in items.iter().enumerate() {
+    for block in items {
         let Some(object) = block.as_object() else {
-            errors.insert(
-                format!("blocks.{index}"),
-                json!([validation::message(locale_code, "array", "blocks", &[])]),
-            );
-
-            return None;
+            return Some(validation::message(locale_code, "array", "blocks", &[]));
         };
         let kind = object
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if kind.is_empty() {
+            return Some(validation::message(locale_code, "required", "type", &[]));
+        }
         if !matches!(kind, "text" | "heading" | "alert" | "collapse" | "divider") {
-            errors.insert(
-                format!("blocks.{index}.type"),
-                json!([validation::message(locale_code, "in", "type", &[])]),
-            );
-
-            return None;
+            return Some(validation::message(locale_code, "in", "type", &[]));
         }
         if object
             .get("content")
             .and_then(Value::as_str)
             .is_some_and(|text| text.chars().count() > MAX_BLOCK_CONTENT)
         {
-            errors.insert(
-                format!("blocks.{index}.content"),
-                json!([validation::message(
-                    locale_code,
-                    "max.string",
-                    "content",
-                    &[("max", "10000")]
-                )]),
-            );
-
-            return None;
+            return Some(validation::message(
+                locale_code,
+                "max.string",
+                "content",
+                &[("max", "10000")],
+            ));
         }
         if object
             .get("title")
             .and_then(Value::as_str)
             .is_some_and(|text| text.chars().count() > MAX_BLOCK_TITLE)
         {
-            errors.insert(
-                format!("blocks.{index}.title"),
-                json!([validation::message(
-                    locale_code,
-                    "max.string",
-                    "title",
-                    &[("max", "200")]
-                )]),
-            );
-
-            return None;
+            return Some(validation::message(
+                locale_code,
+                "max.string",
+                "title",
+                &[("max", "200")],
+            ));
         }
         if let Some(tone) = object.get("tone").and_then(Value::as_str)
             && !communication::TONES.contains(&tone)
         {
-            errors.insert(
-                format!("blocks.{index}.tone"),
-                json!([validation::message(locale_code, "in", "tone", &[])]),
-            );
-
-            return None;
+            return Some(validation::message(locale_code, "in", "tone", &[]));
         }
     }
 
-    serde_json::to_string(items).ok()
+    None
+}
+
+/// 发布请求体（PHP `validateContent()` 的输入）。
+#[laravel::input]
+pub struct CommunicationInput {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub editor: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub blocks_json: Option<String>,
+    #[serde(default)]
+    pub blocks: Option<Value>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub receiver: Option<String>,
+    #[serde(default)]
+    pub uid: Option<Value>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub operation: Option<String>,
+}
+
+/// 把框架原始输入值转成 JSON（框架未公开 `InputValue` 的序列化实现）。
+fn json_of(value: &InputValue) -> Value {
+    match value {
+        InputValue::Null | InputValue::File(_) => Value::Null,
+        InputValue::Bool(flag) => Value::Bool(*flag),
+        InputValue::Number(number) => match number.as_i64() {
+            Some(number) => json!(number),
+            None => json!(number.as_f64().unwrap_or_default()),
+        },
+        InputValue::String(text) => Value::String(text.clone()),
+        InputValue::Array(items) => Value::Array(items.iter().map(json_of).collect()),
+        InputValue::Object(object) => Value::Object(
+            object
+                .iter()
+                .map(|(key, value)| (key.clone(), json_of(value)))
+                .collect(),
+        ),
+    }
+}
+
+/// `blocks`（数组形式）的块列表规则：非数组跳过，数组则逐块校验。
+struct BlocksRule {
+    locale: String,
+}
+
+impl ValidationRule for BlocksRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(value) = field.value else {
+            return Ok(());
+        };
+        if !value.is_array() {
+            return Ok(());
+        }
+
+        match check_blocks(&json_of(value), &self.locale) {
+            Some(message) => Err(RuleError::invalid(message)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `uid` 规则：`receiver` 为 `uid` 时必须是可解析的用户 ID 且存在。
+struct UidRule {
+    locale: String,
+}
+
+impl ValidationRule for UidRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field.get("receiver").and_then(InputValue::as_str) != Some("uid") {
+            return Ok(());
+        }
+        let Some(value) = field.value else {
+            return Ok(()); // 缺失交给 required_if
+        };
+        let uid = match value {
+            InputValue::Number(number) => number.as_i64(),
+            InputValue::String(text) => text.trim().parse::<i64>().ok(),
+            InputValue::Bool(flag) => Some(i64::from(*flag)),
+            _ => None,
+        }
+        .filter(|uid| *uid > 0);
+
+        match uid {
+            None => Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "integer",
+                "uid",
+                &[],
+            ))),
+            Some(uid) => {
+                if User::find_by_id(uid).await?.is_some() {
+                    Ok(())
+                } else {
+                    Err(RuleError::invalid(validation::message(
+                        &self.locale,
+                        "exists",
+                        "uid",
+                        &[],
+                    )))
+                }
+            }
+        }
+    }
+}
+
+/// `email` 规则：`receiver` 为 `email` 时必须是已注册邮箱。
+struct EmailExistsRule {
+    locale: String,
+}
+
+impl ValidationRule for EmailExistsRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field.get("receiver").and_then(InputValue::as_str) != Some("email") {
+            return Ok(());
+        }
+        let Some(value) = field.value else {
+            return Ok(()); // 缺失交给 required_if
+        };
+        let Some(email) = value.as_str() else {
+            return Ok(()); // 格式交给 email 规则
+        };
+
+        if User::find_by_email(email.trim()).await?.is_some() {
+            Ok(())
+        } else {
+            Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "exists",
+                "email",
+                &[],
+            )))
+        }
+    }
+}
+
+impl ValidatesRequest for CommunicationInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = validation::Vr::for_request(request);
+        let locale_code = crate::support::locale::resolve(request, request.session().ok());
+        let mut rules = validation::rules()
+            // PHP：'title' => 'required|string|max:100'（输入前先去首尾空白）。
+            .field(
+                "title",
+                [
+                    vr.required("title"),
+                    vr.func({
+                        let locale_code = locale_code.clone();
+                        move |value| {
+                            let locale_code = locale_code.clone();
+                            Box::pin(async move {
+                                let trimmed = value.trim();
+                                if trimmed.is_empty() {
+                                    Ok::<Option<String>, String>(Some(validation::required(
+                                        &locale_code,
+                                        "title",
+                                    )))
+                                } else if trimmed.chars().count() > 100 {
+                                    Ok(Some(validation::max_string(&locale_code, "title", 100)))
+                                } else {
+                                    Ok(None)
+                                }
+                            })
+                        }
+                    }),
+                ],
+            )
+            // PHP：'kind' => 'required|in:announcement,message,both'。
+            .field(
+                "kind",
+                [
+                    vr.required("kind"),
+                    vr.in_list("kind", &[ANNOUNCEMENT, MESSAGE, BOTH]),
+                ],
+            )
+            // PHP：'editor' => 'required|in:source,blocks'。
+            .field(
+                "editor",
+                [
+                    vr.required("editor"),
+                    vr.in_list("editor", &["source", "blocks"]),
+                ],
+            )
+            // PHP：'source' => 'nullable|string|max:100000'。
+            .field("source", [vr.max_string("source", MAX_SOURCE)])
+            // PHP：'locale' => 'nullable|string|max:20'。
+            .field("locale", [vr.max_string("locale", 20)])
+            // PHP：'receiver' => 'required|in:all,normal,uid,email'。
+            .field(
+                "receiver",
+                [
+                    vr.required("receiver"),
+                    vr.in_list("receiver", &["all", "normal", "uid", "email"]),
+                ],
+            )
+            // PHP：'operation' => 'required|in:draft,publish'。
+            .field(
+                "operation",
+                [
+                    vr.required("operation"),
+                    vr.in_list("operation", &["draft", "publish"]),
+                ],
+            )
+            .field(
+                "uid",
+                [
+                    vr.required_if("uid", "receiver", "uid"),
+                    Rule::custom(UidRule {
+                        locale: locale_code.clone(),
+                    }),
+                ],
+            )
+            .field(
+                "email",
+                [
+                    vr.required_if("email", "receiver", "email"),
+                    vr.email("email"),
+                    Rule::custom(EmailExistsRule {
+                        locale: locale_code.clone(),
+                    }),
+                ],
+            );
+
+        // `blocks_json` 优先（前端把整块列表序列化成一个字段发过来）。
+        if self.blocks_json.is_some() {
+            rules = rules.field(
+                "blocks_json",
+                [vr.func({
+                    let locale_code = locale_code.clone();
+                    move |text| {
+                        let locale_code = locale_code.clone();
+                        Box::pin(async move {
+                            match serde_json::from_str::<Value>(&text) {
+                                Ok(value) if value.is_array() => {
+                                    Ok::<Option<String>, String>(check_blocks(&value, &locale_code))
+                                }
+                                _ => Ok(Some(validation::message(
+                                    &locale_code,
+                                    "json",
+                                    "blocks_json",
+                                    &[],
+                                ))),
+                            }
+                        })
+                    }
+                })],
+            );
+        } else if self.blocks.is_some() {
+            rules = rules.field(
+                "blocks",
+                [Rule::custom(BlocksRule {
+                    locale: locale_code.clone(),
+                })],
+            );
+        }
+
+        Ok(rules)
+    }
 }
 
 /// 校验后的提交内容（PHP `validateContent()` 的返回值）。
@@ -267,154 +500,55 @@ struct Form {
     publish: bool,
 }
 
-async fn parse_form(
-    request: &Request,
-    locale_code: &str,
-) -> laravel::Result<Result<Form, Response>> {
-    let body: Value = request.parse()?;
-    let mut errors = Map::new();
+/// 从已校验的输入组装表单（纯转换，不再产生错误）。
+fn form_of(input: CommunicationInput) -> Form {
+    let uid = input.uid.as_ref().and_then(|value| match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => text.trim().parse::<i64>().ok(),
+        Value::Bool(flag) => Some(i64::from(*flag)),
+        _ => None,
+    });
 
-    // `blocks_json` 优先（前端把整块列表序列化成一个字段发过来）。
-    let blocks = if body.get("blocks_json").is_some() {
-        let text = text_of(&body, "blocks_json");
-        match serde_json::from_str::<Value>(&text) {
-            Ok(value) if value.is_array() => validate_blocks(&value, locale_code, &mut errors),
-            _ => {
-                errors.insert(
-                    "blocks_json".into(),
-                    json!([validation::message(locale_code, "json", "blocks_json", &[])]),
-                );
-                None
-            }
-        }
+    let blocks = if let Some(text) = &input.blocks_json {
+        serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_array)
+            .map(|value| value.to_string())
     } else {
-        body.get("blocks")
+        input
+            .blocks
+            .as_ref()
             .filter(|value| value.is_array())
-            .and_then(|value| validate_blocks(value, locale_code, &mut errors))
+            .map(Value::to_string)
     };
 
-    let title = text_of(&body, "title").trim().to_string();
-    if title.is_empty() {
-        errors.insert(
-            "title".into(),
-            json!([validation::required(locale_code, "title")]),
-        );
-    } else if title.chars().count() > 100 {
-        errors.insert(
-            "title".into(),
-            json!([validation::max_string(locale_code, "title", 100)]),
-        );
-    }
-
-    let kind = text_of(&body, "kind");
-    if !matches!(kind.as_str(), ANNOUNCEMENT | MESSAGE | BOTH) {
-        errors.insert(
-            "kind".into(),
-            json!([validation::message(locale_code, "in", "kind", &[])]),
-        );
-    }
-
-    let editor = text_of(&body, "editor");
-    if !matches!(editor.as_str(), "source" | "blocks") {
-        errors.insert(
-            "editor".into(),
-            json!([validation::message(locale_code, "in", "editor", &[])]),
-        );
-    }
-
-    let source = text_of(&body, "source");
-    if source.chars().count() > MAX_SOURCE {
-        errors.insert(
-            "source".into(),
-            json!([validation::message(
-                locale_code,
-                "max.string",
-                "source",
-                &[("max", "100000")]
-            )]),
-        );
-    }
-
-    let receiver = {
-        let value = text_of(&body, "receiver");
-        if value.is_empty() {
-            "all".to_string()
-        } else {
-            value
-        }
-    };
-    if !matches!(receiver.as_str(), "all" | "normal" | "uid" | "email") {
-        errors.insert(
-            "receiver".into(),
-            json!([validation::message(locale_code, "in", "receiver", &[])]),
-        );
-    }
-
-    let uid = int_of(&body, "uid").filter(|uid| *uid > 0);
-    if receiver == "uid" {
-        match uid {
-            None => {
-                errors.insert(
-                    "uid".into(),
-                    json!([validation::required(locale_code, "uid")]),
-                );
-            }
-            Some(uid) if User::find_by_id(uid).await?.is_none() => {
-                errors.insert(
-                    "uid".into(),
-                    json!([validation::message(locale_code, "exists", "uid", &[])]),
-                );
-            }
-            Some(_) => {}
-        }
-    }
-
-    let email = {
-        let value = text_of(&body, "email").trim().to_string();
-        (!value.is_empty()).then_some(value)
-    };
-    if receiver == "email" {
-        match &email {
-            None => {
-                errors.insert(
-                    "email".into(),
-                    json!([validation::required(locale_code, "email")]),
-                );
-            }
-            Some(email) if User::find_by_email(email).await?.is_none() => {
-                errors.insert(
-                    "email".into(),
-                    json!([validation::message(locale_code, "exists", "email", &[])]),
-                );
-            }
-            Some(_) => {}
-        }
-    }
-
-    let operation = text_of(&body, "operation");
-    if !matches!(operation.as_str(), "draft" | "publish") {
-        errors.insert(
-            "operation".into(),
-            json!([validation::message(locale_code, "in", "operation", &[])]),
-        );
-    }
-
-    if !errors.is_empty() {
-        return Ok(Err(validation::failed(errors)));
-    }
-
-    Ok(Ok(Form {
-        title,
-        kind,
-        editor,
-        source: (!source.is_empty()).then_some(source),
+    Form {
+        title: input
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        kind: input.kind.unwrap_or_default(),
+        editor: input.editor.unwrap_or_default(),
+        source: input.source.filter(|source| !source.is_empty()),
         blocks,
-        locale: text_of(&body, "locale").trim().to_string(),
-        receiver,
+        locale: input
+            .locale
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        receiver: input.receiver.unwrap_or_else(|| "all".to_string()),
         uid,
-        email,
-        publish: operation == "publish",
-    }))
+        email: input
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+            .map(str::to_string),
+        publish: input.operation.as_deref() == Some("publish"),
+    }
 }
 
 impl Form {
@@ -615,11 +749,8 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
-    let locale_code = locale::resolve(&request, request.session().ok());
-    let form = match parse_form(&request, &locale_code).await? {
-        Ok(form) => form,
-        Err(response) => return Ok(response),
-    };
+    let input: CommunicationInput = request.validate().await?;
+    let form = form_of(input);
 
     let row = save(&form, None, admin.uid).await?;
     let message = if row.status == PUBLISHED {
@@ -644,11 +775,8 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
         return Ok(not_found());
     };
 
-    let locale_code = locale::resolve(&request, request.session().ok());
-    let form = match parse_form(&request, &locale_code).await? {
-        Ok(form) => form,
-        Err(response) => return Ok(response),
-    };
+    let input: CommunicationInput = request.validate().await?;
+    let form = form_of(input);
 
     let row = save(&form, Some(&existing), admin.uid).await?;
 
@@ -710,6 +838,25 @@ pub async fn preview(request: Request) -> laravel::Result<Response> {
         .with_header("cache-control", "no-store"))
 }
 
+/// `POST /admin/communications/import` 的输入（PHP `'source' => 'nullable|string|max:100000'`）。
+#[laravel::input]
+pub struct ImportInput {
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl ValidatesRequest for ImportInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = validation::Vr::for_request(request);
+
+        Ok(validation::rules().field("source", [vr.max_string("source", MAX_SOURCE)]))
+    }
+}
+
 /// `POST /admin/communications/import`：Markdown 源 → 块列表。
 pub async fn import(request: Request) -> laravel::Result<Response> {
     match require_admin(&request).await? {
@@ -717,19 +864,8 @@ pub async fn import(request: Request) -> laravel::Result<Response> {
         Err(response) => return Ok(response),
     }
 
-    let body: Value = request.parse()?;
-    let source = text_of(&body, "source");
-    if source.chars().count() > MAX_SOURCE {
-        return Ok(validation::one(
-            "source",
-            validation::message(
-                &locale::resolve(&request, request.session().ok()),
-                "max.string",
-                "source",
-                &[("max", "100000")],
-            ),
-        ));
-    }
+    let input: ImportInput = request.validate().await?;
+    let source = input.source.unwrap_or_default();
 
     Ok(Json(json!({ "blocks": communication::import_blocks(&source) })).into_response())
 }

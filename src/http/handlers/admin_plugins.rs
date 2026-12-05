@@ -6,7 +6,9 @@
 
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
+use laravel::validation::{
+    Field, Rule, RuleError, Rules, ValidRequest, ValidatesRequest, ValidationRule,
+};
 use serde_json::{Value, json};
 
 use crate::http::handlers::admin;
@@ -220,11 +222,58 @@ pub async fn config(Params(_name): Params<String>, request: Request) -> laravel:
     )))
 }
 
+/// 上传安装的输入（PHP `required|file|mimetypes:application/zip`）。
 #[laravel::input]
-#[validate(anyone)]
 pub struct UploadInput {
     #[serde(default)]
     pub file: Option<UploadedFile>,
+}
+
+/// zip 文件规则：客户端类型或扩展名须是 zip。
+struct ZipRule {
+    locale: String,
+}
+
+impl ValidationRule for ZipRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(laravel::validation::InputValue::File(file)) = field.value else {
+            return Ok(()); // 缺失交给 required
+        };
+        let is_zip = file
+            .client_content_type()
+            .is_some_and(|value| value.contains("zip"))
+            || file
+                .extension()
+                .is_some_and(|value| value.eq_ignore_ascii_case("zip"));
+        if is_zip {
+            Ok(())
+        } else {
+            Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "mimes",
+                "file",
+                &[("values", "zip")],
+            )))
+        }
+    }
+}
+
+impl ValidatesRequest for UploadInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "file",
+            [
+                validation::Vr::for_request(request).required("file"),
+                Rule::custom(ZipRule {
+                    locale: locale::resolve(request, request.session().ok()),
+                }),
+            ],
+        ))
+    }
 }
 
 /// `POST /admin/plugins/upload`：上传 zip 安装（超管）。
@@ -235,25 +284,12 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
     }
     let locale_code = locale::resolve(&request, request.session().ok());
 
-    // PHP: `required|file|mimetypes:application/zip`。
     let Some(file) = body.file else {
         return Ok(validation::one(
             "file",
             validation::required(&locale_code, "file"),
         ));
     };
-    let is_zip = file
-        .client_content_type()
-        .is_some_and(|value| value.contains("zip"))
-        || file
-            .extension()
-            .is_some_and(|value| value.eq_ignore_ascii_case("zip"));
-    if !is_zip {
-        return Ok(validation::one(
-            "file",
-            validation::message(&locale_code, "mimes", "file", &[("values", "zip")]),
-        ));
-    }
 
     let manager = manager().await;
     if let Err(error) = manager.extract_zip(file.path()) {
@@ -266,28 +302,54 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
     ))
 }
 
+/// 远程安装的输入（PHP `required|url`）。
+#[laravel::input]
+pub struct WgetInput {
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+impl ValidatesRequest for WgetInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules().field(
+            "url",
+            [
+                validation::Vr::for_request(request).required("url"),
+                validation::Vr::for_request(request).func(move |value| {
+                    let locale_code = locale_code.clone();
+                    Box::pin(async move {
+                        let url = value.trim();
+                        if url.is_empty() {
+                            Ok::<Option<String>, String>(Some(validation::required(
+                                &locale_code,
+                                "url",
+                            )))
+                        } else if !url.starts_with("http://") && !url.starts_with("https://") {
+                            Ok(Some(validation::message(&locale_code, "url", "url", &[])))
+                        } else {
+                            Ok(None)
+                        }
+                    })
+                }),
+            ],
+        ))
+    }
+}
+
 /// `POST /admin/plugins/wget`：远程 zip 安装（超管）。
 pub async fn wget(request: Request) -> laravel::Result<Response> {
     if let Err(response) = require_super_admin(&request).await? {
         return Ok(response);
     }
     let locale_code = locale::resolve(&request, request.session().ok());
-    let body: Value = request.parse()?;
-    let url = text_of(&body, "url").trim().to_string();
-
-    // PHP: `required|url`。
-    if url.is_empty() {
-        return Ok(validation::one(
-            "url",
-            validation::required(&locale_code, "url"),
-        ));
-    }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Ok(validation::one(
-            "url",
-            validation::message(&locale_code, "url", "url", &[]),
-        ));
-    }
+    let body: WgetInput = request.validate().await?;
+    let url = body.url.as_deref().unwrap_or_default().trim().to_string();
 
     let manager = manager().await;
     if let Err(error) = manager.download_and_install(&url).await {

@@ -9,6 +9,7 @@
 //! 没有编译缓存，所以这里不需要额外动作。
 
 use laravel::prelude::*;
+use laravel::validation::{Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
 use crate::models::language_line::{LanguageLine, merge_translation, translations};
@@ -22,14 +23,6 @@ fn not_found() -> Response {
     Json(json!({ "message": "Not Found" }))
         .into_response()
         .with_status(404)
-}
-
-fn text_of(body: &Value, key: &str) -> String {
-    match body.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    }
 }
 
 /// 一行 `LanguageLine` 的 JSON（`text` 是对象，与 PHP 的 `array` cast 一致）。
@@ -86,20 +79,10 @@ pub async fn create(request: Request) -> laravel::Result<Response> {
     }
 
     let locale_code = locale::resolve(&request, request.session().ok());
-    let body: Value = request.parse()?;
-    let group = text_of(&body, "group").trim().to_string();
-    let key = text_of(&body, "key").trim().to_string();
-    let text = text_of(&body, "text");
-
-    // PHP: group / key / text 三条都是 `required|string`。
-    for (field, value) in [("group", &group), ("key", &key), ("text", &text)] {
-        if value.trim().is_empty() {
-            return Ok(validation::one(
-                field,
-                validation::required(&locale_code, field),
-            ));
-        }
-    }
+    let body: CreateInput = request.validate().await?;
+    let group = body.group.as_deref().unwrap_or_default().trim().to_string();
+    let key = body.key.as_deref().unwrap_or_default().trim().to_string();
+    let text = body.text.unwrap_or_default();
 
     let now = storage::now_datetime();
     LanguageLine::create(
@@ -129,15 +112,8 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
     };
 
     let locale_code = locale::resolve(&request, request.session().ok());
-    let body: Value = request.parse()?;
-    let text = text_of(&body, "text");
-
-    if text.trim().is_empty() {
-        return Ok(validation::one(
-            "text",
-            validation::required(&locale_code, "text"),
-        ));
-    }
+    let body: UpdateInput = request.validate().await?;
+    let text = body.text.unwrap_or_default();
 
     let merged = merge_translation(&line.text, &locale_code, &text);
     LanguageLine::set_text(line.id, &merged, storage::now_datetime()).await?;
@@ -169,4 +145,96 @@ pub async fn delete(Params(id): Params<String>, request: Request) -> laravel::Re
         i18n::translate(&locale_code, "admin.i18n.deleted", None),
         None,
     ))
+}
+
+/// 新增条目的输入（PHP：`group` / `key` / `text` 三条都是 `required|string`）。
+#[laravel::input]
+pub struct CreateInput {
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// [`validation::func`] 闭包的返回类型别名。
+type FuncCheck =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send>>;
+
+/// 去空白后必填的判定闭包（PHP `required|string`）。
+fn required_after_trim(
+    field: &'static str,
+    locale_code: String,
+) -> impl Fn(String) -> FuncCheck + Send + Sync + 'static {
+    move |value| {
+        let locale_code = locale_code.clone();
+        Box::pin(async move {
+            if value.trim().is_empty() {
+                Ok::<Option<String>, String>(Some(validation::required(&locale_code, field)))
+            } else {
+                Ok(None)
+            }
+        })
+    }
+}
+
+impl ValidatesRequest for CreateInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+        let vr = validation::Vr::for_request(request);
+
+        Ok(validation::rules()
+            .field(
+                "group",
+                [
+                    vr.required("group"),
+                    validation::func(required_after_trim("group", locale_code.clone())),
+                ],
+            )
+            .field(
+                "key",
+                [
+                    vr.required("key"),
+                    validation::func(required_after_trim("key", locale_code.clone())),
+                ],
+            )
+            .field(
+                "text",
+                [
+                    vr.required("text"),
+                    validation::func(required_after_trim("text", locale_code.clone())),
+                ],
+            ))
+    }
+}
+
+/// 更新条目的输入（只改当前语言那一项）。
+#[laravel::input]
+pub struct UpdateInput {
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+impl ValidatesRequest for UpdateInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+        let vr = validation::Vr::for_request(request);
+
+        Ok(validation::rules().field(
+            "text",
+            [
+                vr.required("text"),
+                validation::func(required_after_trim("text", locale_code.clone())),
+            ],
+        ))
+    }
 }

@@ -574,10 +574,11 @@ async fn skinlib_upload_rejects_bad_payload(app: Application) {
     let _ = seed_player().await;
     let login = login_as_steve(&app).await;
 
-    // 缺文件 → 422。
+    // 缺文件 → 422（框架：JSON 请求返回 422，浏览器表单回跳带错误）。
     let response = app
         .post("/texture")
         .with_cookies_from(&login)
+        .header("accept", "application/json")
         .form(json!({ "name": "no file", "type": "steve", "public": "1" }))
         .await;
     response.assert_status(422);
@@ -587,6 +588,7 @@ async fn skinlib_upload_rejects_bad_payload(app: Application) {
     let response = app
         .post("/texture")
         .with_cookies_from(&login)
+        .header("accept", "application/json")
         .form(json!({ "name": "bad type", "type": "nope", "public": "1" }))
         .attach("file", Attachment::from_data(png.clone(), "skin.png"))
         .await;

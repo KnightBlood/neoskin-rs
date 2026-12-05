@@ -14,12 +14,17 @@
 use laravel::db;
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
+use laravel::validation::{Rules, ValidRequest, ValidatesRequest};
 use serde_json::{Map, Value, json};
 
 use crate::models::texture::Texture;
 use crate::models::user::User;
 use crate::support::{api, hash, i18n, locale, options, query, storage, validation};
+
+/// 按当前请求构建 `Vr` 规则工厂。
+fn vr(request: &Request) -> validation::Vr {
+    validation::Vr::for_request(request)
+}
 
 /// 列表行：`textures` join `users` 取昵称。
 #[derive(db::FromRow)]
@@ -365,11 +370,8 @@ pub async fn rename(Params(tid): Params<String>, request: Request) -> laravel::R
         Err(response) => return Ok(response),
     };
 
-    let body: RenameInput = request.parse()?;
-    let name = body.name.trim().to_string();
-    if let Some(message) = texture_name(&locale_code, &name).await? {
-        return Ok(validation::one("name", message));
-    }
+    let body: RenameInput = request.validate().await?;
+    let name = body.name.as_deref().unwrap_or_default().trim().to_string();
 
     db::table("textures")
         .filter(db::col("tid").eq(tid))
@@ -396,14 +398,13 @@ pub async fn set_type(Params(tid): Params<String>, request: Request) -> laravel:
         Err(response) => return Ok(response),
     };
 
-    let body: TypeInput = request.parse()?;
-    let texture_type = body.texture_type.trim().to_string();
-    if !matches!(texture_type.as_str(), "steve" | "alex" | "cape") {
-        return Ok(validation::one(
-            "type",
-            validation::message(&locale_code, "in", "type", &[]),
-        ));
-    }
+    let body: TypeInput = request.validate().await?;
+    let texture_type = body
+        .texture_type
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
 
     db::table("textures")
         .filter(db::col("tid").eq(tid))
@@ -431,27 +432,12 @@ pub async fn upload(form: ValidRequest<UploadInput>) -> laravel::Result<Response
 
     let name = body.name.unwrap_or_default().trim().to_string();
     let texture_type = body.texture_type.unwrap_or_default();
-    let mut errors = Map::new();
-
-    if let Some(message) = texture_name(&locale_code, &name).await? {
-        errors.insert("name".into(), json!([message]));
-    }
-    if !matches!(texture_type.as_str(), "steve" | "alex" | "cape") {
-        errors.insert(
-            "type".into(),
-            json!([validation::message(&locale_code, "in", "type", &[])]),
-        );
-    }
     let Some(file) = body.file else {
-        errors.insert(
-            "file".into(),
-            json!([validation::required(&locale_code, "file")]),
-        );
-        return Ok(validation::failed(errors));
+        return Ok(validation::one(
+            "file",
+            validation::required(&locale_code, "file"),
+        ));
     };
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
 
     let bytes = file.bytes().await?;
     let max_size = options::int_or("max_upload_file_size", 1024).await? * 1024;
@@ -623,6 +609,47 @@ async fn texture_name(locale_code: &str, name: &str) -> laravel::Result<Option<S
     Ok(None)
 }
 
+/// [`Vr::func`] 闭包的公共形态。
+type FuncCheck =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send>>;
+
+/// 材质名校验闭包（去空白后交给 [`texture_name`]）。
+fn name_check(locale_code: String) -> impl Fn(String) -> FuncCheck + Send + Sync + 'static {
+    move |value| {
+        let locale_code = locale_code.clone();
+        Box::pin(async move {
+            let name = value.trim().to_string();
+            match texture_name(&locale_code, &name).await {
+                Ok(None) => Ok::<Option<String>, String>(None),
+                Ok(Some(message)) => Ok(Some(message)),
+                Err(error) => Err(error.to_string()),
+            }
+        })
+    }
+}
+
+/// 模型类型校验闭包（`steve` / `alex` / `cape`）。
+fn type_check(
+    locale_code: String,
+    trim: bool,
+) -> impl Fn(String) -> FuncCheck + Send + Sync + 'static {
+    move |value| {
+        let locale_code = locale_code.clone();
+        Box::pin(async move {
+            let value = if trim {
+                value.trim().to_string()
+            } else {
+                value
+            };
+            if matches!(value.as_str(), "steve" | "alex" | "cape") {
+                Ok::<Option<String>, String>(None)
+            } else {
+                Ok(Some(validation::message(&locale_code, "in", "type", &[])))
+            }
+        })
+    }
+}
+
 /// 同 hash 且（公开 或 自己的）已有记录 → 视为重复上传。
 async fn duplicate_of(digest: &str, uid: i64) -> laravel::Result<Option<i64>> {
     let row: Option<TidRow> = db::table("textures")
@@ -648,8 +675,8 @@ fn parse_public(value: Option<&Value>) -> bool {
     }
 }
 
+/// 上传输入（multipart：`file` / `name` / `type` / `public`）。
 #[laravel::input]
-#[validate(anyone)]
 pub struct UploadInput {
     #[serde(default)]
     pub name: Option<String>,
@@ -661,14 +688,58 @@ pub struct UploadInput {
     pub public: Option<Value>,
 }
 
+impl ValidatesRequest for UploadInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules()
+            .field("name", [vr(request).func(name_check(locale_code.clone()))])
+            .field(
+                "type",
+                [vr(request).func(type_check(locale_code.clone(), false))],
+            )
+            .field("file", [vr(request).required("file")]))
+    }
+}
+
+/// 改名输入（PHP `'name' => 'required'` + 可选 `texture_name_regexp`）。
 #[laravel::input]
 pub struct RenameInput {
     #[serde(default)]
-    pub name: String,
+    pub name: Option<String>,
 }
 
+impl ValidatesRequest for RenameInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules().field("name", [vr(request).func(name_check(locale_code))]))
+    }
+}
+
+/// 改模型输入（`steve` / `alex` / `cape`）。
 #[laravel::input]
 pub struct TypeInput {
     #[serde(default, rename = "type")]
-    pub texture_type: String,
+    pub texture_type: Option<String>,
+}
+
+impl ValidatesRequest for TypeInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules().field("type", [vr(request).func(type_check(locale_code, true))]))
+    }
 }
