@@ -5,11 +5,19 @@
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::{
+    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
+};
 use serde_json::{Map, Value, json};
 
 use crate::models::texture::Texture;
 use crate::models::user::User;
 use crate::support::{api, i18n, locale, options, storage, validation};
+
+/// 按当前请求构建 `Vr` 规则工厂。
+fn vr(request: &Request) -> validation::Vr {
+    validation::Vr::for_request(request)
+}
 
 /// 当前用户资料（`toUserJSON`）。
 fn user_json(user: &User) -> Value {
@@ -61,13 +69,13 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
 
     match action {
         "nickname" => {
-            let nickname = body.new_nickname.trim().to_string();
-            if nickname.is_empty() {
-                return Ok(validation::one(
-                    "new_nickname",
-                    validation::required(&locale_code, "new_nickname"),
-                ));
-            }
+            let body: NicknameInput = request.validate().await?;
+            let nickname = body
+                .new_nickname
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
 
             let uid = user.uid;
             db::table("users")
@@ -83,37 +91,18 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             ))
         }
         "password" => {
-            let mut errors = Map::new();
-            if let Some(message) = validation::password_message(
-                &locale_code,
-                "current_password",
-                &body.current_password,
-                6,
-                32,
-            ) {
-                errors.insert("current_password".into(), json!([message]));
-            }
-            if let Some(message) = validation::password_message(
-                &locale_code,
-                "new_password",
-                &body.new_password,
-                8,
-                32,
-            ) {
-                errors.insert("new_password".into(), json!([message]));
-            }
-            if !errors.is_empty() {
-                return Ok(validation::failed(errors));
-            }
+            let body: PasswordInput = request.validate().await?;
+            let current_password = body.current_password.unwrap_or_default();
+            let new_password = body.new_password.unwrap_or_default();
 
-            if !laravel::hash::check(&body.current_password, &user.password).await {
+            if !laravel::hash::check(&current_password, &user.password).await {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.password.wrong-password", None),
                     1,
                 ));
             }
 
-            let hashed = laravel::hash::make(&body.new_password).await?.into_string();
+            let hashed = laravel::hash::make(&new_password).await?.into_string();
             let uid = user.uid;
             db::table("users")
                 .filter(db::col("uid").eq(uid))
@@ -131,19 +120,8 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
             ))
         }
         "email" => {
-            let email = body.email.trim().to_string();
-            if email.is_empty() {
-                return Ok(validation::one(
-                    "email",
-                    validation::required(&locale_code, "email"),
-                ));
-            }
-            if !email.contains('@') {
-                return Ok(validation::one(
-                    "email",
-                    i18n::translate(&locale_code, "validation.email", None),
-                ));
-            }
+            let body: EmailInput = request.validate().await?;
+            let email = body.email.as_deref().unwrap_or_default().trim().to_string();
 
             let taken = db::table("users")
                 .filter(db::col("email").eq(email.as_str()))
@@ -156,7 +134,12 @@ pub async fn handle_profile(request: Request) -> laravel::Result<Response> {
                 ));
             }
 
-            if !laravel::hash::check(&body.password, &user.password).await {
+            if !laravel::hash::check(
+                &body.password.as_deref().unwrap_or_default(),
+                &user.password,
+            )
+            .await
+            {
                 return Ok(api::failure(
                     i18n::translate(&locale_code, "user.profile.email.wrong-password", None),
                     1,
@@ -220,14 +203,8 @@ pub async fn set_avatar(request: Request) -> laravel::Result<Response> {
     };
     let locale_code = locale::resolve(&request, request.session().ok());
 
-    let body: AvatarInput = request.parse()?;
+    let body: AvatarInput = request.validate().await?;
     let tid = body.tid.unwrap_or(0);
-    if tid < 0 {
-        return Ok(validation::one(
-            "tid",
-            validation::message(&locale_code, "integer", "tid", &[]),
-        ));
-    }
 
     if tid > 0 {
         let Some(texture) = Texture::find_by_id(tid).await? else {
@@ -382,24 +359,182 @@ pub async fn dark_mode(request: Request) -> laravel::Result<Response> {
     Ok("".to_string().with_status(204))
 }
 
+/// `POST /user/profile` 的动作分发输入（校验由各动作的专用输入承担）。
 #[laravel::input]
 pub struct ProfileInput {
     #[serde(default)]
     pub action: String,
     #[serde(default)]
-    pub new_nickname: String,
-    #[serde(default)]
-    pub current_password: String,
-    #[serde(default)]
-    pub new_password: String,
-    #[serde(default)]
-    pub email: String,
-    #[serde(default)]
     pub password: String,
 }
 
+/// 改昵称输入。
+#[laravel::input]
+pub struct NicknameInput {
+    #[serde(default)]
+    pub new_nickname: Option<String>,
+}
+
+impl ValidatesRequest for NicknameInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules().field(
+            "new_nickname",
+            [
+                vr(request).required("new_nickname"),
+                vr(request).func(move |value| {
+                    let locale_code = locale_code.clone();
+                    Box::pin(async move {
+                        if value.trim().is_empty() {
+                            Ok::<Option<String>, String>(Some(validation::required(
+                                &locale_code,
+                                "new_nickname",
+                            )))
+                        } else {
+                            Ok(None)
+                        }
+                    })
+                }),
+            ],
+        ))
+    }
+}
+
+/// 改密码输入（PHP：当前密码 min:6|max:32，新密码 min:8|max:32）。
+#[laravel::input]
+pub struct PasswordInput {
+    #[serde(default)]
+    pub current_password: Option<String>,
+    #[serde(default)]
+    pub new_password: Option<String>,
+}
+
+impl ValidatesRequest for PasswordInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+
+        Ok(validation::rules()
+            .field(
+                "current_password",
+                [
+                    vr.required("current_password"),
+                    vr.min_string("current_password", 6),
+                    vr.max_string("current_password", 32),
+                ],
+            )
+            .field(
+                "new_password",
+                [
+                    vr.required("new_password"),
+                    vr.min_string("new_password", 8),
+                    vr.max_string("new_password", 32),
+                ],
+            ))
+    }
+}
+
+/// 改邮箱输入。
+#[laravel::input]
+pub struct EmailInput {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+impl ValidatesRequest for EmailInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules().field(
+            "email",
+            [
+                vr(request).required("email"),
+                vr(request).func(move |value| {
+                    let locale_code = locale_code.clone();
+                    Box::pin(async move {
+                        let email = value.trim();
+                        if email.is_empty() {
+                            Ok::<Option<String>, String>(Some(validation::required(
+                                &locale_code,
+                                "email",
+                            )))
+                        } else if !email.contains('@') {
+                            Ok(Some(validation::message(
+                                &locale_code,
+                                "email",
+                                "email",
+                                &[],
+                            )))
+                        } else {
+                            Ok(None)
+                        }
+                    })
+                }),
+            ],
+        ))
+    }
+}
+
+/// 头像输入（`tid = 0` 表示清空）。
 #[laravel::input]
 pub struct AvatarInput {
     #[serde(default)]
     pub tid: Option<i64>,
+}
+
+/// 头像规则：tid 不能为负。
+struct AvatarRule {
+    locale: String,
+}
+
+impl ValidationRule for AvatarRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(value) = field.value else {
+            return Ok(()); // 缺失按 0 处理
+        };
+        let tid = match value {
+            InputValue::Number(number) => number.as_i64(),
+            InputValue::String(text) => text.trim().parse::<i64>().ok(),
+            _ => None,
+        };
+        if tid.is_some_and(|tid| tid < 0) {
+            Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "integer",
+                "tid",
+                &[],
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ValidatesRequest for AvatarInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "tid",
+            [Rule::custom(AvatarRule {
+                locale: locale::resolve(request, request.session().ok()),
+            })],
+        ))
+    }
 }

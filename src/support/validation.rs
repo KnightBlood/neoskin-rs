@@ -170,6 +170,15 @@ impl Vr {
         ]
     }
 
+    /// `required_if:<other>,<value>`（`:other`/`:value` 占位符由框架填充）
+    pub fn required_if(&self, field: &str, other: &str, value: &str) -> Rule {
+        Rule::required_if(other, value).message(self.text(
+            "required_if",
+            field,
+            &[("other", other), ("value", value)],
+        ))
+    }
+
     /// `in:a,b,c`
     pub fn in_list(&self, field: &str, values: &[&str]) -> Rule {
         Rule::one_of(values.iter().copied()).message(self.text("in", field, &[]))
@@ -229,28 +238,41 @@ impl Vr {
             + 'static,
         E: std::fmt::Display + Send + 'static,
     {
-        Rule::custom(FuncRule {
-            check: Box::new(move |value| {
-                let future = check(value);
-                Box::pin(async move {
-                    match future.await {
-                        Ok(None) => Ok(None),
-                        Ok(Some(message)) => Ok(Some(message)),
-                        Err(error) => Err(error.to_string()),
-                    }
-                })
-                    as std::pin::Pin<
-                        Box<
-                            dyn std::future::Future<Output = Result<Option<String>, String>> + Send,
-                        >,
-                    >
-            }),
-        })
+        func(check)
     }
 }
 
+/// 把一段判定包成框架规则（入参为字段值，返回 `Ok(Some(message))` 即失败）。
+pub fn func<F, E>(check: F) -> Rule
+where
+    F: Fn(
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, E>> + Send>>
+        + Send
+        + Sync
+        + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    Rule::custom(FuncRule {
+        check: Box::new(move |value| {
+            let future = check(value);
+            Box::pin(async move {
+                match future.await {
+                    Ok(None) => Ok(None),
+                    Ok(Some(message)) => Ok(Some(message)),
+                    Err(error) => Err(error.to_string()),
+                }
+            })
+                as std::pin::Pin<
+                    Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send>,
+                >
+        }),
+    })
+}
+
 /// [`Vr::func`] 的判定闭包：入参为字段值，返回 `Ok(Some(message))` 即失败。
-type FuncCheck = Box<
+pub type FuncCheck = Box<
     dyn Fn(
             String,
         ) -> std::pin::Pin<

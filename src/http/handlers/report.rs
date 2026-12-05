@@ -15,7 +15,10 @@
 
 use laravel::db;
 use laravel::prelude::*;
-use serde_json::{Map, Value, json};
+use laravel::validation::{
+    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
+};
+use serde_json::json;
 
 use crate::models::report::{self, Report};
 use crate::models::texture::Texture;
@@ -26,13 +29,6 @@ use crate::support::{api, i18n, locale, options, query, storage, validation};
 const ADMIN_PER_PAGE: i64 = 9;
 /// 用户中心每页条数（PHP `paginate(10)`）。
 const USER_PER_PAGE: i64 = 10;
-
-/// 把任意 JSON 值读成整数（表单里数字可能是字符串）。
-fn as_int(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
-}
 
 /// 调整用户积分（`delta` 可为负）。
 async fn add_score(uid: i64, delta: i64) -> laravel::Result<()> {
@@ -64,33 +60,15 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
         return Ok(denied);
     }
 
-    let body: Value = request.parse()?;
-    let tid = body.get("tid").and_then(as_int);
+    let body: ReportInput = request.validate().await?;
+    let tid = body.tid.unwrap_or_default();
     let reason = body
-        .get("reason")
-        .and_then(Value::as_str)
+        .reason
+        .as_deref()
         .unwrap_or_default()
         .trim()
         .to_string();
 
-    let mut errors = Map::new();
-    if tid.unwrap_or(0) <= 0 {
-        errors.insert(
-            "tid".into(),
-            json!([validation::required(&locale_code, "tid")]),
-        );
-    }
-    if reason.is_empty() {
-        errors.insert(
-            "reason".into(),
-            json!([validation::required(&locale_code, "reason")]),
-        );
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
-
-    let tid = tid.unwrap_or_default();
     let Some(texture) = Texture::find_by_id(tid).await? else {
         return Ok(validation::one(
             "tid",
@@ -219,18 +197,8 @@ async fn review(admin: &User, id: i64, request: &Request) -> laravel::Result<Res
             .with_status(404));
     };
 
-    let body: Value = request.parse()?;
-    let action = body
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if !matches!(action.as_str(), "delete" | "ban" | "reject") {
-        return Ok(validation::one(
-            "action",
-            validation::message(&locale_code, "in", "action", &[]),
-        ));
-    }
+    let body: ReviewInput = request.validate().await?;
+    let action = body.action.unwrap_or_default();
 
     let success = i18n::translate(&locale_code, "general.op-success", None);
 
@@ -324,6 +292,114 @@ pub async fn review_web(Params(id): Params<String>, request: Request) -> laravel
     };
 
     review(&admin, id, &request).await
+}
+
+/// 举报输入（PHP `'tid' => 'required|integer|exists:textures,tid'`、`'reason' => 'required'`）。
+#[laravel::input]
+pub struct ReportInput {
+    #[serde(default)]
+    pub tid: Option<i64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// 举报规则：tid 必须为正整数。
+struct ReportTidRule {
+    locale: String,
+}
+
+impl ValidationRule for ReportTidRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let tid = match field.value {
+            Some(InputValue::Number(number)) => number.as_i64(),
+            Some(InputValue::String(text)) => text.trim().parse::<i64>().ok(),
+            _ => None,
+        };
+        if tid.is_some_and(|tid| tid > 0) {
+            Ok(())
+        } else {
+            Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "tid",
+            )))
+        }
+    }
+}
+
+/// 举报理由规则：去空白后必填。
+struct ReportReasonRule {
+    locale: String,
+}
+
+impl ValidationRule for ReportReasonRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(reason) = field.value.and_then(InputValue::as_str).map(str::trim) else {
+            return Ok(()); // 缺失交给 required
+        };
+        if reason.is_empty() {
+            Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "reason",
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ValidatesRequest for ReportInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+
+        Ok(validation::rules()
+            .field(
+                "tid",
+                [
+                    validation::Vr::for_request(request).required("tid"),
+                    Rule::custom(ReportTidRule {
+                        locale: locale_code.clone(),
+                    }),
+                ],
+            )
+            .field(
+                "reason",
+                [
+                    validation::Vr::for_request(request).required("reason"),
+                    Rule::custom(ReportReasonRule {
+                        locale: locale_code.clone(),
+                    }),
+                ],
+            ))
+    }
+}
+
+/// 审核动作输入（`delete` / `ban` / `reject`）。
+#[laravel::input]
+pub struct ReviewInput {
+    #[serde(default)]
+    pub action: Option<String>,
+}
+
+impl ValidatesRequest for ReviewInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = validation::Vr::for_request(request);
+
+        Ok(validation::rules().field(
+            "action",
+            [
+                vr.required("action"),
+                vr.in_list("action", &["delete", "ban", "reject"]),
+            ],
+        ))
+    }
 }
 
 /// `PUT /api/admin/reports/{report}`：`scope:ReportsManagement.ReadWrite`。

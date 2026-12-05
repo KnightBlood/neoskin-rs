@@ -5,6 +5,9 @@
 //! 这里保持同一语义，避免分页结果与 PHP 不一致。
 
 use laravel::prelude::*;
+use laravel::validation::{
+    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
+};
 use serde_json::{Value, json};
 
 use crate::models::closet::ClosetItem;
@@ -99,20 +102,13 @@ pub async fn ids(request: Request) -> laravel::Result<Response> {
 
 /// `POST /api/closet`：把材质加入衣柜（`{"tid":1,"name":"..."}`）。
 pub async fn add(request: Request) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(&request, request.session().ok());
     let actor = match oauth::authorize(&request, &["Closet.ReadWrite"]).await? {
         Ok(actor) => actor,
         Err(response) => return Ok(response),
     };
 
-    let body: ClosetInput = request.parse()?;
+    let body: ClosetInput = request.validate().await?;
     let tid = body.tid.unwrap_or_default();
-    if tid <= 0 {
-        return Ok(validation::one(
-            "tid",
-            validation::required(&locale_code, "tid"),
-        ));
-    }
 
     let Some(texture) = Texture::find_by_id(tid).await? else {
         return Ok(api::failure("材质不存在", 1));
@@ -198,6 +194,43 @@ pub struct ClosetInput {
     pub tid: Option<i64>,
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// 衣柜收藏规则：tid 必须为正。
+struct TidRule {
+    locale: String,
+}
+
+impl ValidationRule for TidRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let tid = match field.value {
+            Some(InputValue::Number(number)) => number.as_i64(),
+            _ => None,
+        };
+        if tid.is_some_and(|tid| tid > 0) {
+            Ok(())
+        } else {
+            Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "tid",
+            )))
+        }
+    }
+}
+
+impl ValidatesRequest for ClosetInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "tid",
+            [Rule::custom(TidRule {
+                locale: locale::resolve(request, request.session().ok()),
+            })],
+        ))
+    }
 }
 
 #[laravel::input]

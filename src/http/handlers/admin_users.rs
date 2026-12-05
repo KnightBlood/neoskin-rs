@@ -10,6 +10,9 @@
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::{
+    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
+};
 use serde_json::{Map, Value, json};
 
 use crate::models::user::{
@@ -120,58 +123,274 @@ async fn target(
     Ok(Ok((admin, target)))
 }
 
-/// 请求体里的字符串字段（表单与 JSON 都支持）。
-fn text_of(body: &Value, key: &str) -> String {
-    match body.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    }
-}
-
-/// 请求体里的整数字段（`"12"` 与 `12` 都算）。
-fn int_of(body: &Value, key: &str) -> Option<i64> {
-    match body.get(key) {
-        Some(Value::Number(number)) => number.as_i64(),
-        Some(Value::String(text)) => text.trim().parse::<i64>().ok(),
-        Some(Value::Bool(flag)) => Some(i64::from(*flag)),
-        _ => None,
-    }
-}
-
 fn success(locale_code: &str, key: &str, params: Option<&Map<String, Value>>) -> Response {
     api::success(i18n::translate(locale_code, key, params), None)
 }
 
-async fn set_email(target: &User, request: &Request) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let email = text_of(&body, "email").trim().to_string();
+/// 按当前请求构建 `Vr` 规则工厂。
+fn vr(request: &Request) -> validation::Vr {
+    validation::Vr::for_request(request)
+}
 
-    if email.is_empty() {
-        return Ok(validation::one(
-            "email",
-            validation::required(&locale_code, "email"),
-        ));
+/// 输入值里的整数（`12` 与 `"12"` 都算）。
+fn int_of(value: Option<&InputValue>) -> Option<i64> {
+    match value? {
+        InputValue::Number(number) => number.as_i64(),
+        InputValue::String(text) => text.trim().parse::<i64>().ok(),
+        InputValue::Bool(flag) => Some(i64::from(*flag)),
+        _ => None,
     }
-    if !email.contains('@') || email.starts_with('@') || email.ends_with('@') {
-        return Ok(validation::one(
-            "email",
-            validation::email(&locale_code, "email"),
-        ));
+}
+
+/// 修改邮箱的输入。
+#[laravel::input]
+pub struct SetEmailInput {
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// 邮箱规则：去空白后校验格式与唯一（放行目标用户当前邮箱）。
+struct EmailRule {
+    locale: String,
+    target_uid: i64,
+}
+
+impl ValidationRule for EmailRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(email) = field.value.and_then(InputValue::as_str).map(str::trim) else {
+            return Ok(()); // 缺失交给 required
+        };
+        if email.is_empty() {
+            return Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "email",
+            )));
+        }
+        if !email.contains('@') || email.starts_with('@') || email.ends_with('@') {
+            return Err(RuleError::invalid(validation::email(&self.locale, "email")));
+        }
+        if let Some(owner) = User::find_by_email(email).await?
+            && owner.uid != self.target_uid
+        {
+            return Err(RuleError::invalid(validation::unique(
+                &self.locale,
+                "email",
+            )));
+        }
+
+        Ok(())
     }
-    if email != target.email && User::find_by_email(&email).await?.is_some() {
-        return Ok(validation::one(
-            "email",
-            validation::unique(&locale_code, "email"),
-        ));
+}
+
+impl ValidatesRequest for SetEmailInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let target_uid = request
+            .route("user")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or_default();
+
+        Ok(validation::rules().field(
+            "email",
+            [
+                vr(request).required("email"),
+                Rule::custom(EmailRule {
+                    locale: locale::resolve(request, request.session().ok()),
+                    target_uid,
+                }),
+            ],
+        ))
+    }
+}
+
+/// 修改昵称的输入。
+#[laravel::input]
+pub struct SetNicknameInput {
+    #[serde(default)]
+    pub nickname: Option<String>,
+}
+
+/// 昵称规则：去空白后 required。
+struct NicknameRule {
+    locale: String,
+}
+
+impl ValidationRule for NicknameRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(nickname) = field.value.and_then(InputValue::as_str).map(str::trim) else {
+            return Ok(()); // 缺失交给 required
+        };
+        if nickname.is_empty() {
+            Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "nickname",
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ValidatesRequest for SetNicknameInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "nickname",
+            [
+                vr(request).required("nickname"),
+                Rule::custom(NicknameRule {
+                    locale: locale::resolve(request, request.session().ok()),
+                }),
+            ],
+        ))
+    }
+}
+
+/// 修改密码的输入（PHP `required|string|min:8|max:16`）。
+#[laravel::input]
+pub struct SetPasswordInput {
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+impl ValidatesRequest for SetPasswordInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let vr = vr(request);
+
+        Ok(validation::rules().field(
+            "password",
+            [
+                vr.required("password"),
+                vr.min_string("password", 8),
+                vr.max_string("password", 16),
+            ],
+        ))
+    }
+}
+
+/// 修改积分的输入（当前实现：不可解析一律报 integer）。
+#[laravel::input]
+pub struct SetScoreInput {
+    #[serde(default)]
+    pub score: Option<Value>,
+}
+
+/// 积分规则：可解析为整数。
+struct ScoreRule {
+    locale: String,
+}
+
+impl ValidationRule for ScoreRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if int_of(field.value).is_none() {
+            Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "integer",
+                "score",
+                &[],
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ValidatesRequest for SetScoreInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "score",
+            [Rule::custom(ScoreRule {
+                locale: locale::resolve(request, request.session().ok()),
+            })],
+        ))
+    }
+}
+
+/// 修改权限的输入。
+#[laravel::input]
+pub struct SetPermissionInput {
+    #[serde(default)]
+    pub permission: Option<Value>,
+}
+
+/// 权限规则：缺失或不可解析报 required，越界报 in。
+struct PermissionRule {
+    locale: String,
+}
+
+impl ValidationRule for PermissionRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(permission) = int_of(field.value) else {
+            return Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "permission",
+            )));
+        };
+        if ![
+            PERMISSION_BANNED,
+            PERMISSION_NORMAL,
+            PERMISSION_ADMIN,
+            PERMISSION_SUPER_ADMIN,
+        ]
+        .contains(&permission)
+        {
+            return Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "in",
+                "permission",
+                &[],
+            )));
+        }
+
+        Ok(())
+    }
+}
+
+impl ValidatesRequest for SetPermissionInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        Ok(validation::rules().field(
+            "permission",
+            [Rule::custom(PermissionRule {
+                locale: locale::resolve(request, request.session().ok()),
+            })],
+        ))
+    }
+}
+
+async fn set_email(target: &User, request: &Request) -> laravel::Result<Response> {
+    let input: SetEmailInput = request.validate().await?;
+    let email = input
+        .email
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
 
     let uid = target.uid;
     db::table("users")
         .filter(db::col("uid").eq(uid))
         .update(db::values! { email: email.as_str() })
         .await?;
+
+    let locale_code = locale::resolve(request, request.session().ok());
 
     Ok(success(
         &locale_code,
@@ -197,16 +416,13 @@ async fn toggle_verification(target: &User, request: &Request) -> laravel::Resul
 }
 
 async fn set_nickname(target: &User, request: &Request) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let nickname = text_of(&body, "nickname").trim().to_string();
-
-    if nickname.is_empty() {
-        return Ok(validation::one(
-            "nickname",
-            validation::required(&locale_code, "nickname"),
-        ));
-    }
+    let input: SetNicknameInput = request.validate().await?;
+    let nickname = input
+        .nickname
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
 
     let uid = target.uid;
     db::table("users")
@@ -214,6 +430,7 @@ async fn set_nickname(target: &User, request: &Request) -> laravel::Result<Respo
         .update(db::values! { nickname: nickname.as_str() })
         .await?;
 
+    let locale_code = locale::resolve(request, request.session().ok());
     let mut params = Map::new();
     params.insert("new".into(), json!(nickname));
 
@@ -225,15 +442,8 @@ async fn set_nickname(target: &User, request: &Request) -> laravel::Result<Respo
 }
 
 async fn set_password(target: &User, request: &Request) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let password = text_of(&body, "password");
-
-    // PHP: required|string|min:8|max:16。
-    if let Some(message) = validation::password_message(&locale_code, "password", &password, 8, 16)
-    {
-        return Ok(validation::one("password", message));
-    }
+    let input: SetPasswordInput = request.validate().await?;
+    let password = input.password.unwrap_or_default();
 
     let hashed = laravel::hash::make(&password).await?.into_string();
     let uid = target.uid;
@@ -241,6 +451,8 @@ async fn set_password(target: &User, request: &Request) -> laravel::Result<Respo
         .filter(db::col("uid").eq(uid))
         .update(db::values! { password: hashed.as_str() })
         .await?;
+
+    let locale_code = locale::resolve(request, request.session().ok());
 
     Ok(success(
         &locale_code,
@@ -250,13 +462,13 @@ async fn set_password(target: &User, request: &Request) -> laravel::Result<Respo
 }
 
 async fn set_score(target: &User, request: &Request) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let Some(score) = int_of(&body, "score") else {
-        return Ok(validation::one(
-            "score",
-            validation::message(&locale_code, "integer", "score", &[]),
-        ));
+    let input: SetScoreInput = request.validate().await?;
+    // ScoreRule 已保证可解析为整数。
+    let score = match &input.score {
+        Some(Value::Number(number)) => number.as_i64().unwrap_or_default(),
+        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or_default(),
+        Some(Value::Bool(flag)) => i64::from(*flag),
+        _ => 0,
     };
 
     let uid = target.uid;
@@ -264,6 +476,8 @@ async fn set_score(target: &User, request: &Request) -> laravel::Result<Response
         .filter(db::col("uid").eq(uid))
         .update(db::values! { score: score })
         .await?;
+
+    let locale_code = locale::resolve(request, request.session().ok());
 
     Ok(success(
         &locale_code,
@@ -277,27 +491,16 @@ async fn set_permission(
     target: &User,
     request: &Request,
 ) -> laravel::Result<Response> {
-    let locale_code = locale::resolve(request, request.session().ok());
-    let body: Value = request.parse()?;
-    let Some(permission) = int_of(&body, "permission") else {
-        return Ok(validation::one(
-            "permission",
-            validation::required(&locale_code, "permission"),
-        ));
+    let input: SetPermissionInput = request.validate().await?;
+    // PermissionRule 已保证落在合法取值内。
+    let permission = match &input.permission {
+        Some(Value::Number(number)) => number.as_i64().unwrap_or_default(),
+        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or_default(),
+        Some(Value::Bool(flag)) => i64::from(*flag),
+        _ => 0,
     };
-    if ![
-        PERMISSION_BANNED,
-        PERMISSION_NORMAL,
-        PERMISSION_ADMIN,
-        PERMISSION_SUPER_ADMIN,
-    ]
-    .contains(&permission)
-    {
-        return Ok(validation::one(
-            "permission",
-            validation::message(&locale_code, "in", "permission", &[]),
-        ));
-    }
+
+    let locale_code = locale::resolve(request, request.session().ok());
     // 只有超级管理员能授予管理员权限，且不能改自己的权限。
     if permission == PERMISSION_ADMIN && admin.permission < PERMISSION_SUPER_ADMIN {
         return Ok(no_permission(&locale_code));

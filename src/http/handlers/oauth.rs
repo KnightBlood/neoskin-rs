@@ -14,6 +14,7 @@
 use base64::Engine;
 use laravel::db;
 use laravel::prelude::*;
+use laravel::validation::{Field, Rule, RuleError, Rules, ValidatesRequest, ValidationRule};
 use serde_json::{Map, Value, json};
 
 use crate::models::oauth::{AccessToken, AuthCode, Client, RefreshToken};
@@ -21,6 +22,11 @@ use crate::models::user::User;
 use laravel::time::ToSpan;
 
 use crate::support::{api, hash, locale, oauth, query, storage, validation};
+
+/// 按当前请求构建 `Vr` 规则工厂。
+fn vr(request: &Request) -> validation::Vr {
+    validation::Vr::for_request(request)
+}
 
 /// 同意页在 session 里暂存的字段。
 const AUTHORIZE_KEYS: [&str; 5] = [
@@ -128,44 +134,64 @@ pub async fn clients(request: Request) -> laravel::Result<Response> {
     Ok(Json(Value::Array(data)).into_response())
 }
 
+/// 创建 / 更新 OAuth 客户端的输入（PHP `required` 的 `name` 与 `redirect`）。
+#[laravel::input]
+pub struct ClientInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub redirect: Option<String>,
+}
+
+impl ValidatesRequest for ClientInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+        let vr = vr(request);
+        let required_after_trim = |field: &'static str| {
+            let locale_code = locale_code.clone();
+            vr.func(move |value| {
+                let locale_code = locale_code.clone();
+                Box::pin(async move {
+                    if value.trim().is_empty() {
+                        Ok::<Option<String>, String>(Some(validation::required(
+                            &locale_code,
+                            field,
+                        )))
+                    } else {
+                        Ok(None)
+                    }
+                })
+            })
+        };
+
+        Ok(validation::rules()
+            .field("name", [vr.required("name"), required_after_trim("name")])
+            .field(
+                "redirect",
+                [vr.required("redirect"), required_after_trim("redirect")],
+            ))
+    }
+}
+
 /// `POST /oauth/clients`：创建客户端，明文密钥只在这一次返回。
 pub async fn store_client(request: Request) -> laravel::Result<Response> {
     let user = match current(&request).await? {
         Ok(user) => user,
         Err(response) => return Ok(response),
     };
-    let locale_code = locale::resolve(&request, request.session().ok());
 
-    let body: Value = request.parse()?;
-    let name = body
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let body: ClientInput = request.validate().await?;
+    let name = body.name.as_deref().unwrap_or_default().trim().to_string();
     let redirect = body
-        .get("redirect")
-        .and_then(Value::as_str)
+        .redirect
+        .as_deref()
         .unwrap_or_default()
         .trim()
         .to_string();
-
-    let mut errors = Map::new();
-    if name.is_empty() {
-        errors.insert(
-            "name".into(),
-            json!([validation::required(&locale_code, "name")]),
-        );
-    }
-    if redirect.is_empty() {
-        errors.insert(
-            "redirect".into(),
-            json!([validation::required(&locale_code, "redirect")]),
-        );
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
 
     let secret = hash::random_hex(20);
     let hashed = laravel::hash::make(&secret).await?.into_string();
@@ -719,53 +745,129 @@ pub async fn personal_tokens(request: Request) -> laravel::Result<Response> {
     Ok(Json(Value::Array(data)).into_response())
 }
 
-/// `POST /oauth/personal-access-tokens`：签发个人访问令牌。
-pub async fn store_personal_token(request: Request) -> laravel::Result<Response> {
-    let user = match current(&request).await? {
-        Ok(user) => user,
-        Err(response) => return Ok(response),
-    };
-    let locale_code = locale::resolve(&request, request.session().ok());
+/// 签发个人访问令牌的输入。
+#[laravel::input]
+pub struct PersonalTokenInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub scopes: Option<Value>,
+}
 
-    let body: Value = request.parse()?;
-    let name = body
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if name.is_empty() {
-        return Ok(validation::one(
-            "name",
-            validation::required(&locale_code, "name"),
-        ));
-    }
-    if name.chars().count() > 255 {
-        return Ok(validation::one(
-            "name",
-            validation::max_string(&locale_code, "name", 255),
-        ));
-    }
-
-    let scopes = match body.get("scopes") {
+/// 从请求值解析 scope 列表（数组、逗号/空白分隔的字符串）。
+fn scopes_of(value: Option<&Value>) -> Vec<String> {
+    match value {
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(Value::as_str)
             .map(str::trim)
             .filter(|scope| !scope.is_empty())
             .map(str::to_string)
-            .collect::<Vec<_>>(),
+            .collect(),
         Some(Value::String(raw)) => split_scopes(raw),
         _ => Vec::new(),
-    };
-    for scope in &scopes {
-        if !known_scope(scope).await? {
-            return Ok(validation::one(
-                "scopes",
-                validation::message(&locale_code, "in", "scopes", &[]),
-            ));
-        }
     }
+}
+
+/// scope 规则：每个 scope 都必须已注册。
+struct ScopesRule {
+    locale: String,
+}
+
+impl ValidationRule for ScopesRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let scopes = scopes_of(field.value.and_then(json_of_input).as_ref());
+        for scope in scopes {
+            if !known_scope(&scope).await? {
+                return Err(RuleError::invalid(validation::message(
+                    &self.locale,
+                    "in",
+                    "scopes",
+                    &[],
+                )));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// 把框架原始输入值转成 JSON（框架未公开 `InputValue` 的序列化实现）。
+fn json_of_input(value: &laravel::validation::InputValue) -> Option<Value> {
+    use laravel::validation::InputValue;
+
+    Some(match value {
+        InputValue::Null | InputValue::File(_) => Value::Null,
+        InputValue::Bool(flag) => Value::Bool(*flag),
+        InputValue::Number(number) => match number.as_i64() {
+            Some(number) => json!(number),
+            None => json!(number.as_f64().unwrap_or_default()),
+        },
+        InputValue::String(text) => Value::String(text.clone()),
+        InputValue::Array(items) => Value::Array(items.iter().filter_map(json_of_input).collect()),
+        InputValue::Object(object) => Value::Object(
+            object
+                .iter()
+                .filter_map(|(key, value)| json_of_input(value).map(|value| (key.clone(), value)))
+                .collect(),
+        ),
+    })
+}
+
+impl ValidatesRequest for PersonalTokenInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+        let vr = vr(request);
+
+        Ok(validation::rules()
+            .field(
+                "name",
+                [
+                    vr.required("name"),
+                    vr.func({
+                        let locale_code = locale_code.clone();
+                        move |value| {
+                            let locale_code = locale_code.clone();
+                            Box::pin(async move {
+                                let name = value.trim();
+                                if name.is_empty() {
+                                    Ok::<Option<String>, String>(Some(validation::required(
+                                        &locale_code,
+                                        "name",
+                                    )))
+                                } else if name.chars().count() > 255 {
+                                    Ok(Some(validation::max_string(&locale_code, "name", 255)))
+                                } else {
+                                    Ok(None)
+                                }
+                            })
+                        }
+                    }),
+                ],
+            )
+            .field(
+                "scopes",
+                [Rule::custom(ScopesRule {
+                    locale: locale_code.clone(),
+                })],
+            ))
+    }
+}
+
+/// `POST /oauth/personal-access-tokens`：签发个人访问令牌。
+pub async fn store_personal_token(request: Request) -> laravel::Result<Response> {
+    let user = match current(&request).await? {
+        Ok(user) => user,
+        Err(response) => return Ok(response),
+    };
+
+    let body: PersonalTokenInput = request.validate().await?;
+    let name = body.name.as_deref().unwrap_or_default().trim().to_string();
+    let scopes = scopes_of(body.scopes.as_ref());
 
     let Some(client) = Client::personal_access_client().await? else {
         return Ok(api::failure(

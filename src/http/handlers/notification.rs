@@ -9,7 +9,8 @@
 
 use laravel::db;
 use laravel::prelude::*;
-use serde_json::{Map, Value, json};
+use laravel::validation::{Field, Rule, RuleError, Rules, ValidatesRequest, ValidationRule};
+use serde_json::{Value, json};
 
 use crate::models::notification::{Communication, Notification};
 use crate::models::user::User;
@@ -388,80 +389,171 @@ pub async fn send(request: Request) -> laravel::Result<Response> {
     }
 }
 
+/// 发送站内信的输入。
+#[laravel::input]
+pub struct SendInput {
+    #[serde(default)]
+    pub receiver: Option<String>,
+    #[serde(default)]
+    pub uid: Option<Value>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+}
+
+/// `uid` 规则：`receiver` 为 `uid` 时必须是可解析的用户 ID 且存在。
+struct SendUidRule {
+    locale: String,
+}
+
+impl ValidationRule for SendUidRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field
+            .get("receiver")
+            .and_then(laravel::validation::InputValue::as_str)
+            != Some("uid")
+        {
+            return Ok(());
+        }
+        let uid = match field.value {
+            Some(laravel::validation::InputValue::Number(number)) => number.as_i64(),
+            Some(laravel::validation::InputValue::String(text)) => text.trim().parse::<i64>().ok(),
+            _ => None,
+        }
+        .filter(|uid| *uid > 0);
+
+        match uid {
+            None => Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "uid",
+            ))),
+            Some(uid) if User::find_by_id(uid).await?.is_none() => Err(RuleError::invalid(
+                validation::message(&self.locale, "exists", "uid", &[]),
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+/// `email` 规则：`receiver` 为 `email` 时必须是已注册邮箱。
+struct SendEmailRule {
+    locale: String,
+}
+
+impl ValidationRule for SendEmailRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field
+            .get("receiver")
+            .and_then(laravel::validation::InputValue::as_str)
+            != Some("email")
+        {
+            return Ok(());
+        }
+        let Some(email) = field
+            .value
+            .and_then(laravel::validation::InputValue::as_str)
+        else {
+            return Ok(()); // 缺失交给 required
+        };
+        let email = email.trim();
+
+        if email.is_empty() {
+            Err(RuleError::invalid(validation::required(
+                &self.locale,
+                "email",
+            )))
+        } else if User::find_by_email(email).await?.is_none() {
+            Err(RuleError::invalid(validation::message(
+                &self.locale,
+                "exists",
+                "email",
+                &[],
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ValidatesRequest for SendInput {
+    async fn authorize(_request: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn rules(&self, request: &Request, _rules: Rules) -> laravel::Result<Rules> {
+        let locale_code = locale::resolve(request, request.session().ok());
+        let vr = validation::Vr::for_request(request);
+
+        Ok(validation::rules()
+            .field(
+                "receiver",
+                [
+                    vr.required("receiver"),
+                    vr.in_list("receiver", &["all", "normal", "uid", "email"]),
+                ],
+            )
+            .field(
+                "uid",
+                [Rule::custom(SendUidRule {
+                    locale: locale_code.clone(),
+                })],
+            )
+            .field(
+                "email",
+                [Rule::custom(SendEmailRule {
+                    locale: locale_code.clone(),
+                })],
+            )
+            .field(
+                "title",
+                [
+                    vr.required("title"),
+                    vr.func({
+                        let locale_code = locale_code.clone();
+                        move |value| {
+                            let locale_code = locale_code.clone();
+                            Box::pin(async move {
+                                let title = value.trim();
+                                if title.is_empty() {
+                                    Ok::<Option<String>, String>(Some(validation::required(
+                                        &locale_code,
+                                        "title",
+                                    )))
+                                } else if title.chars().count() > 20 {
+                                    Ok(Some(validation::max_string(&locale_code, "title", 20)))
+                                } else {
+                                    Ok(None)
+                                }
+                            })
+                        }
+                    }),
+                ],
+            ))
+    }
+}
+
 /// 发送主体：校验字段、落 `communications`、再给每个接收者写通知。
 async fn dispatch_send(request: Request, admin: User) -> laravel::Result<Response> {
     let locale_code = locale::resolve(&request, request.session().ok());
 
-    let body: Value = request.parse()?;
-    let text = |key: &str| {
-        body.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
-    let receiver = text("receiver");
-    let title = text("title");
-    let content = text("content");
-    let email = text("email");
+    let body: SendInput = request.validate().await?;
+    let text = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().to_string();
+    let receiver = text(&body.receiver);
+    let title = text(&body.title);
+    let content = text(&body.content);
+    let email = text(&body.email);
     let uid = body
-        .get("uid")
-        .and_then(|value| {
-            value
-                .as_i64()
-                .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        .uid
+        .as_ref()
+        .and_then(|value| match value {
+            Value::Number(number) => number.as_i64(),
+            Value::String(text) => text.trim().parse::<i64>().ok(),
+            _ => None,
         })
         .unwrap_or_default();
-
-    let mut errors = Map::new();
-    if !matches!(receiver.as_str(), "all" | "normal" | "uid" | "email") {
-        errors.insert(
-            "receiver".into(),
-            json!([if receiver.is_empty() {
-                validation::required(&locale_code, "receiver")
-            } else {
-                validation::message(&locale_code, "in", "receiver", &[])
-            }]),
-        );
-    }
-    if receiver == "uid" && uid <= 0 {
-        errors.insert(
-            "uid".into(),
-            json!([validation::required(&locale_code, "uid")]),
-        );
-    } else if receiver == "uid" && User::find_by_id(uid).await?.is_none() {
-        errors.insert(
-            "uid".into(),
-            json!([validation::message(&locale_code, "exists", "uid", &[])]),
-        );
-    }
-    if receiver == "email" {
-        if email.is_empty() {
-            errors.insert(
-                "email".into(),
-                json!([validation::required(&locale_code, "email")]),
-            );
-        } else if User::find_by_email(&email).await?.is_none() {
-            errors.insert(
-                "email".into(),
-                json!([validation::message(&locale_code, "exists", "email", &[])]),
-            );
-        }
-    }
-    if title.is_empty() {
-        errors.insert(
-            "title".into(),
-            json!([validation::required(&locale_code, "title")]),
-        );
-    } else if title.chars().count() > 20 {
-        errors.insert(
-            "title".into(),
-            json!([validation::max_string(&locale_code, "title", 20)]),
-        );
-    }
-    if !errors.is_empty() {
-        return Ok(validation::failed(errors));
-    }
 
     let now = storage::now_datetime();
     let audience = json!({
