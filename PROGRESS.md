@@ -1,8 +1,8 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-12-05（数据层 + 哈希/存储全部走框架）。
-> 目标：Rust 1.99+ / `laravel-rust` 0.2 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
+> 最后更新：2026-12-09（框架升级到 laravel-rust 0.3.0）。
+> 目标：Rust 1.99+ / `laravel-rust` 0.3 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
 > 迁移实录见 `MIGRATION-LARAVEL-RUST.md`；`MIGRATION.md` / `PORT-NOTES.md` 为历史存档。
@@ -45,7 +45,7 @@
 
 - Rust：**1.99+**（`Cargo.toml` 的 `rust-version`；CI 固定 1.100.1）。经 rsproxy 镜像安装。
 - Cargo registry：rsproxy（`~/.cargo/config.toml`）。
-- 框架：`laravel-rust = "0.2"`（当前解析到 0.2.0，crates.io），特性
+- 框架：`laravel-rust = "0.3"`（当前解析到 0.3.0，crates.io；0.3 起框架用自研 DB 驱动层替代 sqlx），特性
   `database-sqlite` / `database-postgres` / `database-mysql`。
 - 无 OpenSSL：TLS 走 rustls（`reqwest` 与 `lettre` 都是 rustls 特性），
   因此没有 `vendored-openssl` feature，也不需要 Perl / NASM / 便携 OpenSSL。
@@ -522,3 +522,28 @@
 - 其余 API（路由/会话/查询构造器/`db::query!`/校验/视图）源码级兼容，零改动。
 - 验证：`cargo clippy --all-targets -- -D warnings` 零警告；
   `cargo test --lib --tests` 74 lib + 2 db_matrix + 67 http 全绿。
+
+### 2026-12-09（框架升级：laravel-rust 0.2.0 → 0.3.0）
+
+- `Cargo.toml` 依赖改为 `laravel-rust = "0.3"`（解析到 0.3.0）。依赖树里
+  **sqlx 全套被移除**，换为框架自研驱动层（`tokio-postgres` / `mysql_async` / `rusqlite`）。
+- 按框架 `docs/upgrade.md` 的「What to search for」逐项核对：
+  1. **统一 DB API**（唯一需要改代码的破坏性变更）：`laravel::db::sqlx` 与 `Backend` 已删除，
+     `Any*` 系列并入具体类型。本项目只有迁移文件用到了 `AnyTransaction`：
+     `database/migrations/2026_12_03_000001_create_core_tables.rs` 的
+     `&mut AnyTransaction<'_>` → `&mut Transaction<'_>`（共 17 处函数签名）。
+     业务侧早在 `d0ed74e` 就收敛到模型/查询构造器，`AnyConnection` / `connection_for` /
+     `sqlx::AssertSqlSafe` / `FromRow(&AnyRow)` 均无使用点。
+  2. **CSRF 失败改为 403**（不再是 419 / `Page Expired`）：由框架默认中间件生效，
+     响应带 `X-Csrf-Error: token-mismatch`；`PreventRequestForgery` 的
+     `TokenMismatch` 只在 Inertia 场景才需要在 `errors.render` 里特判，本项目是纯 JSON，
+     不改。项目内无 419 引用。
+  3. **兜底只处理 GET/HEAD / API JSON 404 / API 405**：本项目没有注册 `route.fallback`
+     （`/{player}` 是显式 `route.get`，等价于 PHP 的兜底路由），也没有用 `routing.api` 分组，
+     因此这些行为变更不触发。
+  4. **`SERVER_IDLE_TIMEOUT`（默认 75s）**：本项目无 SSE/WebSocket 长连接，部署文档里
+     在前置反代时保持默认即可。
+  5. **PostgreSQL 参数类型推断**：`concat('%', $1, '%')` 这类无类型提示的裸 SQL 需要显式
+     `$1::text`。项目内已经是零裸 SQL（模型 + 查询构造器），无命中。
+- 验证：`cargo clippy --all-targets` 零警告；`cargo test` 全绿
+  （72 lib + 67 http + 2 db_matrix，db_matrix 本机只有 SQLite；MySQL/PG 由 CI 矩阵验证）。

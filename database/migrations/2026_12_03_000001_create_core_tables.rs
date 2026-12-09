@@ -5,9 +5,9 @@
 //!
 //! 用 `has_table` 兜底：在 PHP/Go 已经建好表的库上运行不会报错。
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     create_users(tx).await?;
     create_players(tx).await?;
     create_textures(tx).await?;
@@ -28,7 +28,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn create_users(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_users(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("users").await? {
         return Ok(());
     }
@@ -54,7 +54,7 @@ async fn create_users(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_players(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_players(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("players").await? {
         return Ok(());
     }
@@ -71,7 +71,7 @@ async fn create_players(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_textures(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_textures(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("textures").await? {
         return Ok(());
     }
@@ -91,7 +91,7 @@ async fn create_textures(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_options(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_options(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("options").await? {
         return Ok(());
     }
@@ -105,7 +105,7 @@ async fn create_options(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_user_closet(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_user_closet(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("user_closet").await? {
         return Ok(());
     }
@@ -119,7 +119,7 @@ async fn create_user_closet(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> 
         .await
 }
 
-async fn create_reports(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_reports(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("reports").await? {
         return Ok(());
     }
@@ -137,7 +137,7 @@ async fn create_reports(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_notifications(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_notifications(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("notifications").await? {
         return Ok(());
     }
@@ -157,7 +157,7 @@ async fn create_notifications(tx: &mut AnyTransaction<'_>) -> laravel::Result<()
         .await
 }
 
-async fn create_jobs(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_jobs(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("jobs").await? {
         return Ok(());
     }
@@ -176,7 +176,7 @@ async fn create_jobs(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_language_lines(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_language_lines(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("language_lines").await? {
         return Ok(());
     }
@@ -194,7 +194,7 @@ async fn create_language_lines(tx: &mut AnyTransaction<'_>) -> laravel::Result<(
         .await
 }
 
-async fn create_scopes(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_scopes(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("scopes").await? {
         return Ok(());
     }
@@ -209,7 +209,7 @@ async fn create_scopes(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-async fn create_oauth_auth_codes(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_oauth_auth_codes(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("oauth_auth_codes").await? {
         return Ok(());
     }
@@ -227,7 +227,7 @@ async fn create_oauth_auth_codes(tx: &mut AnyTransaction<'_>) -> laravel::Result
         .await
 }
 
-async fn create_oauth_access_tokens(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_oauth_access_tokens(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("oauth_access_tokens").await? {
         return Ok(());
     }
@@ -248,7 +248,7 @@ async fn create_oauth_access_tokens(tx: &mut AnyTransaction<'_>) -> laravel::Res
         .await
 }
 
-async fn create_oauth_refresh_tokens(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_oauth_refresh_tokens(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("oauth_refresh_tokens").await? {
         return Ok(());
     }
@@ -264,7 +264,7 @@ async fn create_oauth_refresh_tokens(tx: &mut AnyTransaction<'_>) -> laravel::Re
         .await
 }
 
-async fn create_oauth_clients(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_oauth_clients(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("oauth_clients").await? {
         return Ok(());
     }
@@ -287,7 +287,7 @@ async fn create_oauth_clients(tx: &mut AnyTransaction<'_>) -> laravel::Result<()
         .await
 }
 
-async fn create_oauth_personal_access_clients(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_oauth_personal_access_clients(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("oauth_personal_access_clients").await? {
         return Ok(());
     }
@@ -302,7 +302,7 @@ async fn create_oauth_personal_access_clients(tx: &mut AnyTransaction<'_>) -> la
         .await
 }
 
-async fn create_communications(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+async fn create_communications(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     if tx.schema().has_table("communications").await? {
         return Ok(());
     }
