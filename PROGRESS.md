@@ -341,7 +341,8 @@
 
 1. 插件运行时：原生 Hook / Filter / 24 Event / `Plugin` trait / 动态库 ABI v1
    已落地；后续补沙箱/WASM、插件重写指南与示例生态。
-2. 插件市场：依赖求解（`dependencies.unsatisfied`）、前端页面联调。
+2. 插件市场：依赖求解（`dependencies.unsatisfied`）、`enchants.conflicts` 下载拦截、
+   registry 30 分钟缓存均已落地（与 Go 端口径一致）；后续做前端页面联调。
 3. 自动更新：运行包格式与 download/upload/install 已实现；后续补发布流水线、
    二进制重启脚本与回滚。
 4. 数据库矩阵：`tests/db_matrix.rs` 已覆盖 MySQL/MariaDB/PostgreSQL，并在
@@ -463,10 +464,48 @@
   （`TEXTURES_DIR` → `NEOSKIN_STORAGE_ROOT/textures` → `storage/textures`）。
   调用点改成 `.await`，`texture.rs` 的三个同步辅助（`texture_file`/`avatar_for`/
   `preview_for`）改为异步。
-- **`support/hash.rs` 保留**：SHA-256 纹理 hash、`random_hex`、`random_uuid`
-  （框架没有对应工具）。
+- **`support/hash.rs` 保留**：SHA-256 纹理 hash、`random_hex`（框架无等价）；
+  `random_uuid` 于 2026-12-12 改走 `laravel::str::uuid`（见下）。
 - 验证：`cargo fmt` / `clippy --all-targets` 零警告；`cargo test` = 72 lib +
   2 db_matrix + 67 http 全绿。
+
+### 2026-12-12（工具层二次收口：str / redirect 走框架）
+
+审计后把「框架 facade 已公开、行为逐字节等价」的散点补齐；契约敏感项（HMAC 签名、
+remember cookie、限流、分页 JSON、鉴权 guard、i18n 引擎）继续保持手写不动。
+
+- **随机串 / UUID**：`support/remember.rs::random_token` → `laravel::str::random(60)`
+  （同为 62 位字母数字 + 密码学随机，存量 token 只按等值比较，格式无关）；
+  `support/hash.rs::random_uuid` → `laravel::str::uuid().to_string()`
+  （标准 v4 小写连字符，36 位，通知表主键）；`rand::distr::Alphanumeric` 用法移除。
+- **重定向**：`auth.rs::redirect_to` 手设 302/`Location` → 框架 `Redirect::to(..).into_response()`
+  （同为 `StatusCode::FOUND`，与 PHP `redirect()` 一致；项目其余处已用 `Redirect::to`）。
+- **依赖清理**：`Cargo.toml` 删除零引用的 `tracing`。
+- **确认非缺口 / 不可迁**：密码哈希早已全程 `laravel::hash`（`$2y$`），bcrypt 非残留；
+  `laravel::crypt::hmac::{sign,verify}` 在 0.3.0 facade 未公开（只转发 `laravel_database::crypt`
+  的 encrypt/decrypt），故 `signed.rs`/`remember.rs` 的 HMAC-SHA256-hex 继续用 `hmac`+`sha2`+`hex`
+  手写（本就是契约敏感、且逐字节等价）。`laravel::support` 模块在 0.3.0 不存在，相关旧要求作废。
+
+### 2026-12-12（续 · 进程内计数迁到框架缓存）
+
+接受契约偏移回归后，把两处「进程内 map」计数迁到 `laravel::cache`（array/file/database/redis
+store），随重启持久化、多实例共享，对齐 PHP 默认 Cache 行为：
+
+- **登录失败** `support/login_fails.rs`：`LazyLock<Mutex<HashMap>>` → `cache::{get,put,forget}`；
+  键 `sha256_hex("login_fails_"+ip)`（复用 `hash.rs::sha256_hex` 归一 IPv6 冒号；PHP 用 sha1，
+  缓存键不跨端共享故摘要算法无需逐字节相同）；`record` 用 `get→+1→put(1h)` 滑动窗口，
+  刻意不用 `cache::increment`（保留首次 TTL＝固定窗口，偏离 PHP）。函数改 `async`，
+  `auth.rs` 三处调用点加 `.await`。
+- **找回密码限流** `auth.rs::forgot_too_frequent`：进程内 `HashMap<String,i64>` →
+  `cache::get::<i64>/put`（键 `sha256_hex("last_mail_"+ip)`，值上次发信 Unix 秒、TTL 1h）；
+  `now - last < 180` 等价 PHP `180 + last - time() > 0`（仍返回 `code:2 auth.forgot.frequent-mail`）。
+  改 `async`，调用点加 `.await`；新增 `use laravel::cache`。
+- **验证**：`cargo fmt` / `clippy --all-targets -- -D warnings` / `cargo test --lib`（73）全绿；
+  `login_fails` 单测改为校验键稳定性/IPv6 安全（框架缓存计数走端到端 handler）。
+- **仍未迁（更侵入）**：路由限流中间件（Go `throttle.go` / Rust 对应件）与纹理等仍是进程内/
+  独立实现——固定窗口 429 体与 `Retry-After`/`X-RateLimit-*` 头是契约敏感，迁框架需专项回归。
+- 验证：`cargo fmt` / `clippy --all-targets -- -D warnings` 零警告；`cargo test --lib` 73 全绿。
+
 
 ### 2026-12-05（数据层收口：业务代码零裸 SQL）
 

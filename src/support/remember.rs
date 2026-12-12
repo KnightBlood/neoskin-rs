@@ -12,8 +12,6 @@ use hmac::{Hmac, KeyInit, Mac};
 use laravel::cookie::{Cookie, SameSite};
 use laravel::db::{self, col, values};
 use laravel::time::ToSpan;
-use rand::RngExt;
-use rand::distr::Alphanumeric;
 use sha2::Sha256;
 
 use crate::models::user::User;
@@ -67,11 +65,7 @@ fn password_mac(password_hash: &str) -> laravel::Result<String> {
 
 /// 生成 60 位随机 token（等价 Laravel `Str::random(60)`）。
 pub fn random_token() -> String {
-    rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(60)
-        .map(char::from)
-        .collect()
+    laravel::str::random(60)
 }
 
 /// 写入新的 `remember_token`（token 只含字母数字）。

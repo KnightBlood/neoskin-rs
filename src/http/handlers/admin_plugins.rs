@@ -404,7 +404,8 @@ pub async fn market_list(request: Request) -> laravel::Result<Response> {
     let manager = manager().await;
     let registry = registry().await?;
 
-    let packages = match plugin::fetch_registry(&registry, registry_lang(&locale_code)).await {
+    let packages = match plugin::fetch_registry_cached(&registry, registry_lang(&locale_code)).await
+    {
         Ok(packages) => packages,
         Err(error) => {
             return Ok(api::failure(
@@ -467,7 +468,8 @@ pub async fn market_download(request: Request) -> laravel::Result<Response> {
 
     let manager = manager().await;
     let registry = registry().await?;
-    let packages = match plugin::fetch_registry(&registry, registry_lang(&locale_code)).await {
+    let packages = match plugin::fetch_registry_cached(&registry, registry_lang(&locale_code)).await
+    {
         Ok(packages) => packages,
         Err(error) => {
             return Ok(api::failure(
@@ -546,7 +548,8 @@ fn fake_plugin(package: &MarketPackage) -> plugin::Plugin {
             description: package.description.clone(),
             version: package.version.clone(),
             readme: package.readme.clone(),
-            enchants: None,
+            // 透传市场清单的 conflicts，否则下载前的冲突检查形同虚设。
+            enchants: package.enchants.clone(),
             require: package.require.clone(),
         },
         enabled: false,

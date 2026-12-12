@@ -2,6 +2,7 @@
 //!
 //! 响应结构与 PHP `AuthController` 一致：`{"code": 0|1|2|3, "message": ..., "data": ...}`。
 
+use laravel::cache;
 use laravel::db;
 use laravel::prelude::*;
 use laravel::validation::{Rules, ValidatesRequest};
@@ -41,7 +42,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
     let ip = request.ip().to_string();
 
     // PHP：同一 IP 失败超过 3 次后要求验证码。
-    if login_fails::count(&ip) > 3 {
+    if login_fails::count(&ip).await > 3 {
         let secret = options::get("recaptcha_secretkey").await?;
         let recaptcha = captcha::is_recaptcha_enabled(secret.as_deref());
         if !captcha::verify(session, body.captcha.as_deref().unwrap_or_default()).await {
@@ -79,7 +80,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
     }
 
     if !laravel::hash::check(&password, &user.password).await {
-        login_fails::record(&ip);
+        login_fails::record(&ip).await;
         return Ok(Json(json!({
             "code": 1,
             "message": "密码错误。",
@@ -87,7 +88,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         }))
         .into_response());
     }
-    login_fails::clear(&ip);
+    login_fails::clear(&ip).await;
 
     auth::login(session, user.uid)?;
 
@@ -509,38 +510,39 @@ async fn mail_available() -> laravel::Result<bool> {
 }
 
 fn redirect_to(target: &str) -> Response {
-    let mut response = Response::default();
-    *response.status_mut() = laravel::http::StatusCode::FOUND;
-    if let Ok(value) = laravel::http::HeaderValue::from_str(target) {
-        response
-            .headers_mut()
-            .insert(laravel::http::header::LOCATION, value);
-    }
-
-    response
+    Redirect::to(target).into_response()
 }
 
-/// 找回密码的频率限制（PHP：`180 + last_mail_time - time()`，按 IP 计）。
+/// 找回密码的频率限制（PHP：`180 + Cache::get(last_mail) - time()`，按 IP 计）。
 ///
-/// 用进程内计数（与 `login_fails` 一致的取舍）：单实例下语义与 PHP 的
-/// Cache 实现相同，多实例部署时应换成共享缓存。
-fn forgot_too_frequent(ip: &str) -> bool {
-    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
-        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+/// 迁移到框架缓存后端后与 PHP 默认 Cache 对齐（持久化、多实例共享）。键用
+/// SHA-256 摘要归一 IP（避免 IPv6 冒号），值记录上次发信的 Unix 秒、TTL 1 小时；
+/// `now - last < 180` 等价 PHP 的 `180 + last - time() > 0`。
+async fn forgot_too_frequent(ip: &str) -> bool {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    if ip.is_empty() {
+        return false;
+    }
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
         .unwrap_or_default();
 
-    let mut guard = LAST.lock().unwrap_or_else(|error| error.into_inner());
-    match guard.get(ip) {
-        Some(last) if now - last < 180 => true,
-        _ => {
-            guard.insert(ip.to_string(), now);
-            false
-        }
+    let key = crate::support::hash::sha256_hex(format!("last_mail_{ip}").as_bytes());
+    let too_frequent = cache::get::<i64>(&key)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|last| now - last < 180);
+    if too_frequent {
+        return true;
     }
+
+    let _ = cache::put(&key, now, Duration::from_secs(3600)).await;
+
+    false
 }
 
 /// `GET /auth/forgot`：邮件未配置时 503，已登录跳回用户中心。
@@ -589,7 +591,7 @@ pub async fn handle_forgot(request: Request) -> laravel::Result<Response> {
             1,
         ));
     }
-    if forgot_too_frequent(&request.ip().to_string()) {
+    if forgot_too_frequent(&request.ip().to_string()).await {
         return Ok(api::failure(
             crate::support::i18n::translate(&locale_code, "auth.forgot.frequent-mail", None),
             2,

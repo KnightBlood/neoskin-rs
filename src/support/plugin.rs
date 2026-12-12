@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::support::{i18n, semver};
@@ -352,7 +352,7 @@ impl Manager {
 }
 
 /// 市场源里的一条插件记录。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct MarketPackage {
     #[serde(default)]
     pub name: String,
@@ -366,6 +366,9 @@ pub struct MarketPackage {
     pub readme: Option<String>,
     #[serde(default)]
     pub require: Option<Value>,
+    /// 市场清单里的扩展信息（图标、冲突等），与 [`Manifest::enchants`] 同义。
+    #[serde(default)]
+    pub enchants: Option<Value>,
     #[serde(default)]
     pub dist: Option<Value>,
 }
@@ -417,6 +420,24 @@ pub async fn fetch_registry(registry: &str, lang: &str) -> laravel::Result<Vec<M
     }
 
     Ok(packages)
+}
+
+/// 市场源变化不频繁，缓存 30 分钟，避免每次开页/下载都打远端（与 Go 端一致）。
+const MARKET_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// 带缓存地拉取市场源（按 `registry` + `lang` 缓存 [`MARKET_CACHE_TTL`]）。
+pub async fn fetch_registry_cached(
+    registry: &str,
+    lang: &str,
+) -> laravel::Result<Vec<MarketPackage>> {
+    let key = format!("plugins:registry:{registry}:{lang}");
+    let owner = registry.to_string();
+    let language = lang.to_string();
+
+    laravel::cache::remember(&key, MARKET_CACHE_TTL, move || async move {
+        fetch_registry(&owner, &language).await
+    })
+    .await
 }
 
 /// 某个插件的标题（未安装时退回名字）。

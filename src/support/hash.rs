@@ -20,24 +20,9 @@ pub fn random_hex(bytes: usize) -> String {
     hex::encode(buffer)
 }
 
-/// 随机 UUID v4（Laravel 通知表的主键形态）。
+/// 随机 UUID v4（Laravel 通知表的主键形态），直接用框架的 `laravel::str::uuid`。
 pub fn random_uuid() -> String {
-    use rsa::rand_core::{OsRng, RngCore};
-
-    let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    // 版本 4 与 RFC 4122 变体位。
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex::encode(&bytes[0..4]),
-        hex::encode(&bytes[4..6]),
-        hex::encode(&bytes[6..8]),
-        hex::encode(&bytes[8..10]),
-        hex::encode(&bytes[10..16])
-    )
+    laravel::str::uuid().to_string()
 }
 
 #[cfg(test)]

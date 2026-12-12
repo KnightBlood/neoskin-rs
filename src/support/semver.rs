@@ -63,10 +63,28 @@ fn matches_all(version: Version, alternative: &str) -> bool {
     // `>= 1.0` 这种把运算符和版本拆开写的情况，先合起来。
     let joined = alternative.replace("> =", ">=").replace("< =", "<=");
 
-    joined
-        .split_whitespace()
-        .filter(|part| !part.is_empty())
+    merge_operators(joined.split_whitespace())
+        .iter()
         .all(|part| matches_one(version, part))
+}
+
+/// 纯运算符 token（`>= 1.0` 里的 `>=`）与紧随其后的版本合并；
+/// 两个独立比较式之间的空格照常保留分隔。
+fn merge_operators<'a>(fields: impl Iterator<Item = &'a str>) -> Vec<String> {
+    const OPERATORS: [&str; 7] = [">=", "<=", ">", "<", "=", "^", "~"];
+    let fields: Vec<&str> = fields.filter(|p| !p.is_empty()).collect();
+    let mut merged = Vec::with_capacity(fields.len());
+    let mut i = 0;
+    while i < fields.len() {
+        if OPERATORS.contains(&fields[i]) && i + 1 < fields.len() {
+            merged.push(format!("{}{}", fields[i], fields[i + 1]));
+            i += 2;
+            continue;
+        }
+        merged.push(fields[i].to_string());
+        i += 1;
+    }
+    merged
 }
 
 fn matches_one(version: Version, part: &str) -> bool {
@@ -166,5 +184,13 @@ mod tests {
         // 核心版本带 `_patch` 后缀，只比较前三段。
         assert!(satisfies("6.0.11_patch", "^6.0"));
         assert!(satisfies("6.0.11", "6.0.11_patch"));
+    }
+
+    #[test]
+    fn operator_and_version_split_by_space() {
+        assert!(satisfies("1.2.3", ">= 1.0"));
+        assert!(!satisfies("0.9.9", ">= 1.0"));
+        assert!(satisfies("1.5.0", ">= 1.0 < 2.0"));
+        assert!(!satisfies("2.5.0", ">= 1.0 < 2.0"));
     }
 }

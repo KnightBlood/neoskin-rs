@@ -37,7 +37,6 @@ regex = "1"
 # reCAPTCHA 校验（未配置 sitekey/secretkey 时不发请求）。
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
 thiserror = "2"
-tracing = "0.1"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 # 插件包解压（管理端上传 / 市场下载安装）。
 zip = { version = "2", default-features = false, features = ["deflate"] }
