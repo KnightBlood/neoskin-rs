@@ -5,9 +5,7 @@
 //! 这里保持同一语义，避免分页结果与 PHP 不一致。
 
 use laravel::prelude::*;
-use laravel::validation::{
-    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
-};
+use laravel::validation::{Field, Rule, RuleError, Rules, ValidatesRequest, ValidationRule};
 use serde_json::{Value, json};
 
 use crate::models::closet::ClosetItem;
@@ -203,10 +201,7 @@ struct TidRule {
 
 impl ValidationRule for TidRule {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        let tid = match field.value {
-            Some(InputValue::Number(number)) => number.as_i64(),
-            _ => None,
-        };
+        let tid = field.value.and_then(|value| value.as_number()?.as_i64());
         if tid.is_some_and(|tid| tid > 0) {
             Ok(())
         } else {

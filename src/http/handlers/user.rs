@@ -5,9 +5,7 @@
 
 use laravel::db;
 use laravel::prelude::*;
-use laravel::validation::{
-    Field, InputValue, Rule, RuleError, Rules, ValidatesRequest, ValidationRule,
-};
+use laravel::validation::{Field, Rule, RuleError, Rules, ValidatesRequest, ValidationRule};
 use serde_json::{Map, Value, json};
 
 use crate::models::texture::Texture;
@@ -506,11 +504,14 @@ impl ValidationRule for AvatarRule {
         let Some(value) = field.value else {
             return Ok(()); // 缺失按 0 处理
         };
-        let tid = match value {
-            InputValue::Number(number) => number.as_i64(),
-            InputValue::String(text) => text.trim().parse::<i64>().ok(),
-            _ => None,
-        };
+        let tid = value
+            .as_number()
+            .and_then(|number| number.as_i64())
+            .or_else(|| {
+                value
+                    .as_str()
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+            });
         if tid.is_some_and(|tid| tid < 0) {
             Err(RuleError::invalid(validation::message(
                 &self.locale,

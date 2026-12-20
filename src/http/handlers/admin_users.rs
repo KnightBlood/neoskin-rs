@@ -134,11 +134,13 @@ fn vr(request: &Request) -> validation::Vr {
 
 /// 输入值里的整数（`12` 与 `"12"` 都算）。
 fn int_of(value: Option<&InputValue>) -> Option<i64> {
-    match value? {
-        InputValue::Number(number) => number.as_i64(),
-        InputValue::String(text) => text.trim().parse::<i64>().ok(),
-        InputValue::Bool(flag) => Some(i64::from(*flag)),
-        _ => None,
+    let value = value?;
+    if let Some(number) = value.as_number() {
+        number.as_i64()
+    } else if let Some(text) = value.as_str() {
+        text.trim().parse::<i64>().ok()
+    } else {
+        value.as_bool().map(i64::from)
     }
 }
 

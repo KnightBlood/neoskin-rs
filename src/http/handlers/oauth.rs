@@ -794,23 +794,27 @@ impl ValidationRule for ScopesRule {
 
 /// 把框架原始输入值转成 JSON（框架未公开 `InputValue` 的序列化实现）。
 fn json_of_input(value: &laravel::validation::InputValue) -> Option<Value> {
-    use laravel::validation::InputValue;
-
-    Some(match value {
-        InputValue::Null | InputValue::File(_) => Value::Null,
-        InputValue::Bool(flag) => Value::Bool(*flag),
-        InputValue::Number(number) => match number.as_i64() {
+    Some(if let Some(flag) = value.as_bool() {
+        Value::Bool(flag)
+    } else if let Some(number) = value.as_number() {
+        match number.as_i64() {
             Some(number) => json!(number),
             None => json!(number.as_f64().unwrap_or_default()),
-        },
-        InputValue::String(text) => Value::String(text.clone()),
-        InputValue::Array(items) => Value::Array(items.iter().filter_map(json_of_input).collect()),
-        InputValue::Object(object) => Value::Object(
+        }
+    } else if let Some(text) = value.as_str() {
+        Value::String(text.to_owned())
+    } else if let Some(items) = value.as_array() {
+        Value::Array(items.iter().filter_map(json_of_input).collect())
+    } else if let Some(object) = value.as_object() {
+        Value::Object(
             object
                 .iter()
                 .filter_map(|(key, value)| json_of_input(value).map(|value| (key.clone(), value)))
                 .collect(),
-        ),
+        )
+    } else {
+        // Null 与上传文件都降级为 JSON null（与旧版逐分支行为一致）。
+        Value::Null
     })
 }
 

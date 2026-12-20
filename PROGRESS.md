@@ -1,8 +1,8 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-12-09（框架升级到 laravel-rust 0.3.0）。
-> 目标：Rust 1.99+ / `laravel-rust` 0.3 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
+> 最后更新：2026-12-20（框架升级到 laravel-rust 0.4.0）。
+> 目标：Rust 1.99+ / `laravel-rust` 0.4 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
 > 迁移实录见 `MIGRATION-LARAVEL-RUST.md`；`MIGRATION.md` / `PORT-NOTES.md` 为历史存档。
@@ -45,7 +45,7 @@
 
 - Rust：**1.99+**（`Cargo.toml` 的 `rust-version`；CI 固定 1.100.1）。经 rsproxy 镜像安装。
 - Cargo registry：rsproxy（`~/.cargo/config.toml`）。
-- 框架：`laravel-rust = "0.3"`（当前解析到 0.3.0，crates.io；0.3 起框架用自研 DB 驱动层替代 sqlx），特性
+- 框架：`laravel-rust = "0.4"`（当前解析到 0.4.0，crates.io；0.3 起框架用自研 DB 驱动层替代 sqlx），特性
   `database-sqlite` / `database-postgres` / `database-mysql`。
 - 无 OpenSSL：TLS 走 rustls（`reqwest` 与 `lettre` 都是 rustls 特性），
   因此没有 `vendored-openssl` feature，也不需要 Perl / NASM / 便携 OpenSSL。
@@ -586,3 +586,29 @@ store），随重启持久化、多实例共享，对齐 PHP 默认 Cache 行为
      `$1::text`。项目内已经是零裸 SQL（模型 + 查询构造器），无命中。
 - 验证：`cargo clippy --all-targets` 零警告；`cargo test` 全绿
   （72 lib + 67 http + 2 db_matrix，db_matrix 本机只有 SQLite；MySQL/PG 由 CI 矩阵验证）。
+
+### 2026-12-20（框架升级：laravel-rust 0.3.0 → 0.4.0）
+- `Cargo.toml` 依赖改为 `laravel-rust = "0.4"`，`cargo update -p laravel-rust` 把 21 个
+  `laravel-rust-*` 子 crate 全部带到 0.4.0；连带 `ulid 1.2.1 → 3.0.0`，移除 `rand 0.9` 系列。
+- **唯一的编译阻塞是官方升级文档没写的一项**：`laravel::validation::InputValue` 从「公开枚举」
+  变成「不透明结构体 + 私有 `ValueRepr`」（为把 `size_of` 压到 24 字节、内联 ≤22 字节短字符串）。
+  变体构造器 `Bool/Number/String/File/Array/Object/Null` 全部不再可见，改用访问器
+  `is_*()` / `as_bool()` / `as_number()` / `as_str()` / `as_file()` / `as_array()` / `as_object()`；
+  `InputObject` 仍是 `IndexMap<String, InputValue>`。改了 8 个文件 28 处：
+  `oauth.rs`、`admin_communications.rs`（`json_of` + UidRule）、`admin_plugins.rs`（ZipRule 的
+  `File` 解构 → `and_then(InputValue::as_file)`）、`admin_users.rs`（`int_of`）、
+  `closet.rs`、`notification.rs`、`report.rs`、`user.rs`；顺带删掉 `closet.rs`/`user.rs`
+  里因此不再使用的 `InputValue` import。转换语义逐分支对齐旧版（Null 与上传文件都仍降级为 JSON null）。
+- 按升级文档的 "What to search for" 逐项核查，其余 0.4.0 破坏性变更**本项目全部不适用**：
+  1. 校验规则数组化（`one_of`/`not_one_of`/`contains`/`doesnt_contain` 要加方括号）只影响
+     `#[validate]` 属性宏；我们只用 builder API，且 `Rule::one_of` 新签名仍是
+     `impl IntoIterator<Item = impl IntoRuleChoice>`，`values.iter().copied()` 无需改。
+  2. `required_if` 我们传标量字符串（`"uid"`/`"email"`），不涉及「数组按任一值匹配」的语义变化。
+  3. `laravel::str::Ulid` 改小写自持类型：项目零命中（无 `Ulid::new`/`to_str`/`increment`/`ulid =`）。
+  4. 模型 `load_where` 冲突、`TypesenseEngine`、`S3Disk` 新字段、`impl RequestGuard`：均零命中。
+  5. **作用域路由绑定改为「无关系则 500」**：项目路由里没有嵌套自定义键参数
+     （`{child:key}` 嵌在另一参数下），也没有 `scope_bindings`，故不会在运行期炸 500。
+  6. Remember-me 现在校验 cookie 内过期字段：我们的 `support/remember.rs` 是手写三段
+     `uid|token|mac`（刻意与 PHP `EncryptCookies` 格式不同、契约敏感），未走框架实现，不受影响。
+- 验证：`cargo fmt --check` 干净；`cargo clippy --all-targets -- -D warnings` 零警告；
+  `cargo test --lib` 73 全过；`cargo test --tests` 67 http 集成全过（db_matrix 由 CI 矩阵覆盖）。

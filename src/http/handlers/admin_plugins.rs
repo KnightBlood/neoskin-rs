@@ -236,7 +236,10 @@ struct ZipRule {
 
 impl ValidationRule for ZipRule {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        let Some(laravel::validation::InputValue::File(file)) = field.value else {
+        let Some(file) = field
+            .value
+            .and_then(laravel::validation::InputValue::as_file)
+        else {
             return Ok(()); // 缺失交给 required
         };
         let is_zip = file

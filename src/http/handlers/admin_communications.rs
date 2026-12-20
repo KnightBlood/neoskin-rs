@@ -245,22 +245,31 @@ pub struct CommunicationInput {
 
 /// 把框架原始输入值转成 JSON（框架未公开 `InputValue` 的序列化实现）。
 fn json_of(value: &InputValue) -> Value {
-    match value {
-        InputValue::Null | InputValue::File(_) => Value::Null,
-        InputValue::Bool(flag) => Value::Bool(*flag),
-        InputValue::Number(number) => match number.as_i64() {
+    if let Some(flag) = value.as_bool() {
+        return Value::Bool(flag);
+    }
+    if let Some(number) = value.as_number() {
+        return match number.as_i64() {
             Some(number) => json!(number),
             None => json!(number.as_f64().unwrap_or_default()),
-        },
-        InputValue::String(text) => Value::String(text.clone()),
-        InputValue::Array(items) => Value::Array(items.iter().map(json_of).collect()),
-        InputValue::Object(object) => Value::Object(
+        };
+    }
+    if let Some(text) = value.as_str() {
+        return Value::String(text.to_owned());
+    }
+    if let Some(items) = value.as_array() {
+        return Value::Array(items.iter().map(json_of).collect());
+    }
+    if let Some(object) = value.as_object() {
+        return Value::Object(
             object
                 .iter()
                 .map(|(key, value)| (key.clone(), json_of(value)))
                 .collect(),
-        ),
+        );
     }
+    // Null 与上传文件都降级为 JSON null（与旧版逐分支行为一致）。
+    Value::Null
 }
 
 /// `blocks`（数组形式）的块列表规则：非数组跳过，数组则逐块校验。
@@ -297,11 +306,12 @@ impl ValidationRule for UidRule {
         let Some(value) = field.value else {
             return Ok(()); // 缺失交给 required_if
         };
-        let uid = match value {
-            InputValue::Number(number) => number.as_i64(),
-            InputValue::String(text) => text.trim().parse::<i64>().ok(),
-            InputValue::Bool(flag) => Some(i64::from(*flag)),
-            _ => None,
+        let uid = if let Some(number) = value.as_number() {
+            number.as_i64()
+        } else if let Some(text) = value.as_str() {
+            text.trim().parse::<i64>().ok()
+        } else {
+            value.as_bool().map(i64::from)
         }
         .filter(|uid| *uid > 0);
 

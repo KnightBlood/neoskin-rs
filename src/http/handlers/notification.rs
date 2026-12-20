@@ -418,12 +418,19 @@ impl ValidationRule for SendUidRule {
         {
             return Ok(());
         }
-        let uid = match field.value {
-            Some(laravel::validation::InputValue::Number(number)) => number.as_i64(),
-            Some(laravel::validation::InputValue::String(text)) => text.trim().parse::<i64>().ok(),
-            _ => None,
-        }
-        .filter(|uid| *uid > 0);
+        let uid = field
+            .value
+            .and_then(|value| {
+                value
+                    .as_number()
+                    .and_then(|number| number.as_i64())
+                    .or_else(|| {
+                        value
+                            .as_str()
+                            .and_then(|text| text.trim().parse::<i64>().ok())
+                    })
+            })
+            .filter(|uid| *uid > 0);
 
         match uid {
             None => Err(RuleError::invalid(validation::required(

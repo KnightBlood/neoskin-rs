@@ -310,11 +310,16 @@ struct ReportTidRule {
 
 impl ValidationRule for ReportTidRule {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        let tid = match field.value {
-            Some(InputValue::Number(number)) => number.as_i64(),
-            Some(InputValue::String(text)) => text.trim().parse::<i64>().ok(),
-            _ => None,
-        };
+        let tid = field.value.and_then(|value| {
+            value
+                .as_number()
+                .and_then(|number| number.as_i64())
+                .or_else(|| {
+                    value
+                        .as_str()
+                        .and_then(|text| text.trim().parse::<i64>().ok())
+                })
+        });
         if tid.is_some_and(|tid| tid > 0) {
             Ok(())
         } else {
