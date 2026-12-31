@@ -67,7 +67,9 @@ jobs:
           - { os: windows-latest, arch: x64, features: "", test_debug: "2" }
           - { os: windows-11-arm, arch: arm64, features: "", test_debug: "2" }
           - { os: macos-15-intel, arch: x64, features: "", test_debug: "2" }
-          - { os: macos-latest, arch: arm64, features: "", test_debug: "2" }
+          # macos-latest 已指向 macOS 26 arm64，该池近期多次不给 runner（job 空跑 15 分钟后被取消）。
+          # macos-15 同为 M1 arm64 VM，产物目标不变，故固定版本标签。
+          - { os: macos-15, arch: arm64, features: "", test_debug: "2" }
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust

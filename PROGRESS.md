@@ -664,3 +664,14 @@ store），随重启持久化、多实例共享，对齐 PHP 默认 Cache 行为
   `cargo clippy --all-targets -- -D warnings` 零警告；
   `cargo test --lib --tests` 全绿——**73 lib + 67 http + 2 db_matrix + 0 main**，与 0.4.0 基线逐项一致。
 
+### 2027-01-01（CI：macOS arm64 runner 固定为 macos-15）
+- 推送后 `Platform (macos-latest / arm64)` 连续 3 次被取消（job `164054492494` /
+  `164072362856` / `164081080235`）：`runner_name` 为空、steps 列表为空、日志端点 `BlobNotFound`，
+  started→completed 恒为 ~15 分钟——job 从未被分配 runner 就到期取消，**与 0.7.0 升级无关**
+  （同 run 的 Format/clippy、DB matrix×3、macos-15-intel、ubuntu×2、windows×2 全绿）。
+- 根因：GitHub 已把 `macos-latest` 指向 **macOS 26 arm64**（M1 3 核池），该池近期容量紧张，
+  官方文档亦说明 macOS 池高需求时任务起不来。同期 Go 仓同一 job 第 3 次侥幸通过，佐证是池而非代码。
+- 处理（两仓一致）：`ci.yml` 与 `release.yml` 矩阵里的 `macos-latest` 固定为 `macos-15`，
+  同为 M1 arm64 VM，产物目标不变（`darwin/arm64`、`macos-arm64` 资产名不改），只是暂不覆盖 macOS 26。
+
+

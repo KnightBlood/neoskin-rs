@@ -30,7 +30,8 @@ jobs:
           - { os: windows-latest,   asset: windows-x64,   features: "" }
           - { os: windows-11-arm,   asset: windows-arm64, features: "" }
           - { os: macos-15-intel,   asset: macos-x64,     features: "" }
-          - { os: macos-latest,     asset: macos-arm64,   features: "" }
+          # 同 ci.yml：macos-latest（macOS 26 arm64）池取不到 runner，固定 macos-15，产物仍是 macos-arm64。
+          - { os: macos-15,         asset: macos-arm64,    features: "" }
     steps:
       - uses: actions/checkout@v7
 
