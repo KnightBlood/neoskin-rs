@@ -1,8 +1,8 @@
 # NeoSkinRS — 进度快照
 
 > 每次会话结束更新本文件，并在回复末尾给出「进度」一行。
-> 最后更新：2026-12-20（框架升级到 laravel-rust 0.4.0）。
-> 目标：Rust 1.99+ / `laravel-rust` 0.4 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
+> 最后更新：2026-12-31（框架升级到 laravel-rust 0.7.0）。
+> 目标：Rust 1.99+ / `laravel-rust` 0.7 迁移 `blessing-skin-server-Laravel13`（6.0.11_patch）。
 
 > **状态**：suprnova/SeaORM → laravel-rust 的迁移**已完成并合入 `main`**，旧框架源码全部移除。
 > 迁移实录见 `MIGRATION-LARAVEL-RUST.md`；`MIGRATION.md` / `PORT-NOTES.md` 为历史存档。
@@ -45,7 +45,7 @@
 
 - Rust：**1.99+**（`Cargo.toml` 的 `rust-version`；CI 固定 1.100.1）。经 rsproxy 镜像安装。
 - Cargo registry：rsproxy（`~/.cargo/config.toml`）。
-- 框架：`laravel-rust = "0.4"`（当前解析到 0.4.0，crates.io；0.3 起框架用自研 DB 驱动层替代 sqlx），特性
+- 框架：`laravel-rust = "0.7"`（当前解析到 0.7.0，crates.io；0.3 起框架用自研 DB 驱动层替代 sqlx），特性
   `database-sqlite` / `database-postgres` / `database-mysql`。
 - 无 OpenSSL：TLS 走 rustls（`reqwest` 与 `lettre` 都是 rustls 特性），
   因此没有 `vendored-openssl` feature，也不需要 Perl / NASM / 便携 OpenSSL。
@@ -612,3 +612,55 @@ store），随重启持久化、多实例共享，对齐 PHP 默认 Cache 行为
      `uid|token|mac`（刻意与 PHP `EncryptCookies` 格式不同、契约敏感），未走框架实现，不受影响。
 - 验证：`cargo fmt --check` 干净；`cargo clippy --all-targets -- -D warnings` 零警告；
   `cargo test --lib` 73 全过；`cargo test --tests` 67 http 集成全过（db_matrix 由 CI 矩阵覆盖）。
+
+### 2026-12-31（框架升级：laravel-rust 0.4.0 → 0.7.0）
+- `Cargo.toml` 依赖改为 `laravel-rust = "0.7"`，`cargo update -p laravel-rust` 把子 crate 从
+  21 个带到 **25 个（全部 0.7.0）**：新增 `laravel-rust-inflector`（替换被移除的 `pluralizer`）、
+  `laravel-rust-ai` / `laravel-rust-ai-macros`；传递依赖新增 `fixed_decimal`、`h2`、
+  `icu_locale_fallback`、`icu_plurals`、`qrcode`，移除 `pluralizer`；`laravel-vite-rust 0.1.1 → 0.1.2`。
+- **跨三个小版本仍然零源码改动**：`cargo check --all-targets` 一次通过、0 warning，
+  `fmt --check` 与 `clippy --all-targets -- -D warnings` 均干净——本次文档里列的破坏项
+  没有一条落在我们身上（与 0.4.0 那次的 `InputValue` 结构体化不同，文档没漏项）。
+- 按 v0.5.0 / v0.6.0 / v0.7.0 各 "What to search for" 逐词检索，命中全部为零：
+  1. **v0.7.0 `config::app::App` 新增 `asset_url`**（以及 0.5.0 的 `locale`/`fallback_locale`）：
+     `App {` 字面量在 `src/` 与 `tests/` 零命中——`src/config/` 只有 `database.rs`，
+     app 配置全走框架 `from_env` 默认值，所以「列全字段的字面量不再能编译」碰不到我们。
+  2. **v0.6.0 复数规则改表名/资源参数**：项目**完全不用 `#[model]` 宏**（`src/models/mod.rs`
+     明确说明表结构由 PHP 定义、四端逐列一致，改用 `db::FromRow` + 显式表名），
+     故 `Feedback/Medium/Schema/CameraLens/Travel/Energy` 的默认表名变化无影响；
+     `.constrained()`、`resource!`、`.plural()`、`.singular()` 零命中。
+  3. **v0.6.0 `isolation_lock_expires_at → isolated_for`**、**`RelationCount → RelationAggregate<u64>`**：
+     零命中（无隔离命令、无关系计数类型）。
+  4. **v0.6.0 配置结构体新增字段**（`S3Disk`/`Mail`/`Anthropic`/`Cloud`）与 **AI SDK 类型新增字段**
+     （`Step`/`StepResponse`/`ProviderError`/`Event::StreamStart`）：`S3Disk {`、`Mail {`、
+     `Anthropic {`、`Cloud {`、`Step {`、`StepResponse {`、`ProviderError {`、`StreamStart {` 全零命中
+     （邮件是自研 `support/mail.rs` 实现框架 `mail::Transport::send(&Email)`，不构造配置字面量）。
+  5. **v0.6.0 `#[derive(Authenticatable)]` 占用 `token_can` / `two_factor`**：项目无任何
+     `Authenticatable` derive，`src/models/user.rs` 只有 `#[derive(Debug, Clone, db::FromRow)]`。
+  6. **v0.6.0 `#[validate(distinct)]` 需要列表**：唯一的属性宏校验是
+     `src/http/handlers/admin_update.rs` 的 `#[validate(anyone)]`，无 `distinct`。
+  7. **v0.5.0 `queue::dispatch/bulk/chain` 返回 `Option`、`retry_on_lost_connection` 移除**：
+     零命中（业务代码不使用框架队列；`retry_on_lost_connection` 从未调用）。
+- 行为变更里可能影响「接口零变更」的项，逐条判定：
+  1. **登录限流（默认 5 次/分钟、JSON 客户端从 422 改 429）**：`src/http/handlers/auth.rs`
+     是 `laravel::hash::check` + 自研 `support/auth::login(session, uid)`，**没有**调用框架
+     `attempt`/`validate`，失败计数由 `support/login_fails.rs`（框架 cache、滑动 1h）按 PHP
+     语义维护，因此框架新增的默认限流不会插入我们的响应流，429/422 形状不变。
+  2. **`ASSET_URL` 现在生效**：两仓 `.env*`/CI/文档/代码零引用，静态资源仍走本地 `public/app`。
+  3. **IPv6 `/64` 归并（0.5.0）**：**刻意保留 `request.ip()`**。PHP 原版按单 IP 计数
+     （`sha1('login_fails_' . $ip)`），换 `request.ip_network()` 会把同段 IPv6 用户合并惩罚，
+     偏离原版语义；文档也只把它列为自建键的可选对齐项。
+  4. **PostgreSQL `table.ip_address()` 改为 `inet`（0.6.0）**：迁移里 ip 列是
+     `2026_12_03_000001_create_core_tables.rs:45` 的 `table.string("ip").length(45)`，
+     未用 `ip_address()` 助手，故新建库与存量库都不变（文档给的规避写法正是我们现有的写法）。
+  5. **MySQL/MariaDB upsert 唯一冲突改为报错**：`upsert` 零命中。
+  6. **断线自动重连后重写一次（0.5.0）**：Rust 端所有写都是「读绝对值后 `values!` 写绝对值」
+     （如 `report.rs::add_score`、`user.rs` 改资料），重复执行幂等；无 `increment` 式相对 SQL。
+  7. **`zh_TW`/`zh_HK` 不再回读 `lang/zh.json`**：翻译是自研 `support/i18n.rs` 读
+     `resources/lang/<locale>/*.yml`（该模块连 `laravel::` 都不 import），不走框架语言回退。
+  8. **AI 会话附件 / web search 域名过滤 / Typesense null 过滤 / `workflow:recover` / SQS region /
+     `.agents/skills`**：项目不使用这些能力，且仓库内没有 `.agents/skills` 目录，均不适用。
+- 验证：`cargo check --all-targets` 0 error 0 warning；`cargo fmt --check` 干净；
+  `cargo clippy --all-targets -- -D warnings` 零警告；
+  `cargo test --lib --tests` 全绿——**73 lib + 67 http + 2 db_matrix + 0 main**，与 0.4.0 基线逐项一致。
+
